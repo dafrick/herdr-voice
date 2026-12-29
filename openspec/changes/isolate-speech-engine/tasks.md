@@ -221,7 +221,7 @@ push-blocking tests (`nightly-performance`).
   - Left for part 2: the GPU crash to CPU (retry once, `backend = "cpu"` saved unless `EARFUL_VARIANT`, the
     `gpu_fallback` note), which needs the Vulkan worker (4.3) and the note's value (4.8); the release `serve` on the
     worker (4.1's note); service-level tests of the spec's scenarios once the service's clock can be faked
-- [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
+- [x] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
   in `libexec/`, `../libexec/earful/` or next to the service; the Vulkan worker's environment of design 3 and the
   shader cache folder of design 8 (created per version with mode 0700, other versions' removed with
@@ -246,10 +246,17 @@ push-blocking tests (`nightly-performance`).
     changes and before and after a model outside the catalogue, and at any start whose marker names no catalogue
     model; `hello`'s `backend` from the transcriber, and "whisper runs on the GPU" logged once a load lands there. Tested with the test-mode worker,
     whose script can now list GPUs in `ready` and answers `vulkan` for a load onto one
-  - Part 3: the release `serve` starts the worker (`choice::setup`, 4.1's note). Left: the CPU features each build
-    was built for (design 13), with the service's own variants and their hand-over (`variant::start`) gone from
-    the release, and `gpu_support` from the install's Vulkan worker build instead of the service's.
+  - Part 3: the release `serve` starts the worker (`choice::setup`, 4.1's note).
     The GPU crash to CPU is done (4.2, 4.8)
+  - Part 4: `ready` names the CPU features each build's ggml was built for (`cpu_features`, IPC version 2, from
+    `earful-transcribe`'s `cpu` module), and `version --json` shows them for each build (design 13). The release
+    has one `earful` (the baseline build's) and only worker builds in `libexec/`: the v3 and Vulkan builds make only
+    their worker, and the smoke test checks each worker's features from its report, with the Vulkan worker's own
+    start as the probe. `variant::start` no longer hands over or answers `EARFUL_PROBE_VULKAN` (it still starts
+    `serve` again without the engine's variables, until 4.4), and `gpu_support` is the install's Vulkan worker build
+    (`variant::install_has_vulkan`). Tested in `earful-engine-ipc`, `earful-transcribe`'s `cpu`, `variant`,
+    `tests/variant.rs` (no hand-over whatever `libexec/`, `EARFUL_VARIANT` or `backend` say), `tests/install.rs`
+    and `scripts/release.test.ts`
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
@@ -280,8 +287,9 @@ push-blocking tests (`nightly-performance`).
     is `TranscribeError::Unavailable`, also `error_internal`, with "Earful's speech engine cannot run on this
     system: …" and no advice to reinstall. Engine failures stay `error_model`. Tested in `tests/sessions.rs` (a
     worker that cannot start), `tests/worker_client.rs` (both kinds), `tests/install.rs` (the release `serve`, also
-    handed over to `libexec/earful-v3`, pins at start and logs a broken install before it listens) and the
+    with an old service build in `libexec/`, pins at start and logs a broken install before it listens) and the
     transcriber's unit tests
+  - Part 3: each build's `cpu_features` in `version --json`, from its report (4.3's part 4)
 - [ ] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
   the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`
 - [x] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the

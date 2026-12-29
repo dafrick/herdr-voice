@@ -225,16 +225,8 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
         let mut term = signal(SignalKind::terminate())?;
         let mut int = signal(SignalKind::interrupt())?;
         let mut hup = signal(SignalKind::hangup())?;
-        let build = crate::variant::this_build();
-        let backend = match server.backend() {
-            earful_proto::types::Backend::Vulkan => "Vulkan",
-            _ => "the CPU",
-        };
-        eprintln!(
-            "earful: info: whisper runs on {backend} ({} build, CPU code for {})",
-            build.name(),
-            crate::variant::cpu_level()
-        );
+        // What whisper runs on: `choice::setup` logged the worker build at start, the transcriber logs a load that
+        // lands on the GPU (isolate-speech-engine design 9).
         let info = server.connection_info();
         // A connection file left by a crashed service is replaced here; we hold the lock, so it is not live.
         runtime::write_connection(&paths.runtime_dir, &info)?;

@@ -1,49 +1,25 @@
-//! The build that runs (add-voice-dictation design 5 and 18, "CPU level"; add-repo-foundation design 5).
+//! The builds of Earful's speech engine and what the service runs on (add-voice-dictation design 5 and 18;
+//! isolate-speech-engine design 9).
 //!
-//! A release tarball holds `earful`, the entry point, built for the x86-64 or aarch64 baseline CPU without Vulkan,
-//! and next to it `libexec/earful-v3` (x86_64 only: ggml for x86-64-v3) and `libexec/earful-vulkan` (the engine's
-//! Vulkan backend, which links `libvulkan.so.1`). When `earful serve` starts from such a folder it picks one
-//! before any model loads and execs it with the same arguments:
+//! A release holds one `earful` and, in `libexec/`, the worker builds: the baseline CPU build, `-v3` (x86_64 only:
+//! ggml for x86-64-v3) and `-vulkan`. [`Variant`] names them as `EARFUL_VARIANT` does; `earful::worker::choice`
+//! chooses one when `serve` starts. The service no longer hands over to another build of itself.
 //!
-//! 1. `earful-vulkan`, when it starts in a child with `EARFUL_PROBE_VULKAN=1` and reports a Vulkan device (exit
-//!    0 within [`PROBE_TIMEOUT`]). A missing loader stops the child before `main`, a broken driver crashes only
-//!    the child.
-//! 2. `earful-v3`, when the CPU has the features ggml was built for (AVX, AVX2, FMA, F16C, BMI2).
-//! 3. Otherwise the entry point itself.
+//! Before anything else, `serve` started with a `TRANSCRIBE_*` variable starts itself again without them
+//! ([`ENGINE_ENV_PREFIX`], [`start`]).
 //!
-//! `backend` in `config.toml` (add-backend-setting design 2) changes the choice: `cpu` skips step 1, `gpu` warns
-//! when step 1 fails, `auto` is the list as it stands. It is read here, before the service runs, so a change applies
-//! when the service next starts. `EARFUL_VARIANT=cpu|v3|vulkan` skips the choice and the setting and runs that build,
-//! for troubleshooting (a GPU that lists fine but fails in inference, say). The choice and its reason are logged on
-//! stderr when `serve` starts.
-//!
-//! Every other command runs in the entry point, and a build with no `libexec/` next to it (development builds,
-//! and the variants themselves) never hands over.
-//!
-//! Before any of this, `serve` started with a `TRANSCRIBE_*` variable starts itself again without them
-//! ([`ENGINE_ENV_PREFIX`]), and every build it hands over to starts without them too.
-//!
-//! In every build, not only a release folder, `serve` also applies the setting itself ([`use_setting`]): a Vulkan
-//! build with `cpu` loads models on the CPU, and a build without GPU support warns about `gpu`.
-//!
-//! The service reports what it runs on in `hello`'s `backend` ([`backend`]): `vulkan` only when this is the
-//! Vulkan build and the engine lists a GPU ([`gpu`]), else `cpu`. `serve` also logs the build and its CPU level
-//! ([`this_build`], [`cpu_level`]: `baseline` or `v3`), which the protocol does not carry.
+//! `backend` in `config.toml` (add-backend-setting design 2) also holds in the service itself ([`use_setting`]),
+//! and it warns about `gpu` in an Earful without GPU support: an install without the Vulkan worker build
+//! ([`gpu_support`]). `hello` lists the backends ([`backends`]).
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::process::{Command, ExitCode};
 
 use earful_proto::types::{Backend, BackendChoice};
 
-/// The variable that makes a build only check for a Vulkan device and exit: 0 when it found one.
-pub const PROBE_ENV: &str = "EARFUL_PROBE_VULKAN";
 /// The variable that forces a build: `cpu`, `v3` or `vulkan`.
 pub const OVERRIDE_ENV: &str = "EARFUL_VARIANT";
-/// How long the Vulkan probe may take before it counts as failed.
-pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// The prefix of the speech engine's run-time variables (switch-to-transcribe-cpp design 4). They change how the
 /// engine runs, and `TRANSCRIBE_DUMP_DIR` makes it write data derived from the person's audio to disk, so the
 /// service never runs with one.
@@ -92,102 +68,6 @@ impl Variant {
             .into_iter()
             .find(|v| v.name() == name)
     }
-
-    /// The file in `libexec/`, or `None` for the entry point.
-    pub fn file_name(self) -> Option<&'static str> {
-        match self {
-            Variant::Baseline => None,
-            Variant::V3 => Some("earful-v3"),
-            Variant::Vulkan => Some("earful-vulkan"),
-        }
-    }
-}
-
-/// What the start-up choice looks at; tests pass fakes.
-pub trait Host {
-    /// Whether `libexec/<name>` exists.
-    fn has(&self, variant: Variant) -> bool;
-    /// Whether the CPU runs the x86-64-v3 build.
-    fn cpu_v3(&self) -> bool;
-    /// Whether the Vulkan build finds a device (only asked when it exists).
-    fn vulkan_works(&self) -> bool;
-}
-
-/// The build to run, why, and whether that is worth a warning (a GPU was asked for and none answered).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Choice {
-    /// The build.
-    pub variant: Variant,
-    /// Why, for the log.
-    pub why: &'static str,
-    /// Logged as a warning rather than information.
-    pub warn: bool,
-}
-
-fn chose(variant: Variant, why: &'static str) -> Choice {
-    Choice {
-        variant,
-        why,
-        warn: false,
-    }
-}
-
-/// The fastest CPU build on `host`. `gpu_tried`: whether the Vulkan build was asked first, for the reason.
-fn fastest_cpu(host: &impl Host, gpu_tried: bool) -> Choice {
-    if host.has(Variant::V3) && host.cpu_v3() {
-        let why = if gpu_tried {
-            "no Vulkan device; the CPU has AVX2, FMA and F16C"
-        } else {
-            "the CPU has AVX2, FMA and F16C"
-        };
-        chose(Variant::V3, why)
-    } else if host.has(Variant::Vulkan) || host.has(Variant::V3) {
-        let why = if gpu_tried {
-            "no Vulkan device, and no x86-64-v3 CPU build for this CPU"
-        } else {
-            "no x86-64-v3 CPU build for this CPU"
-        };
-        chose(Variant::Baseline, why)
-    } else {
-        chose(Variant::Baseline, "no other build")
-    }
-}
-
-/// The build to run on `host` (add-backend-setting design 2). `forced` is the build `EARFUL_VARIANT` names, which
-/// wins; `setting` is `backend` from `config.toml`.
-pub fn choose(host: &impl Host, forced: Option<Variant>, setting: BackendChoice) -> Choice {
-    if let Some(v) = forced {
-        return if host.has(v) {
-            chose(v, "EARFUL_VARIANT asks for it")
-        } else {
-            chose(
-                Variant::Baseline,
-                "EARFUL_VARIANT names a build this release does not have",
-            )
-        };
-    }
-    if setting == BackendChoice::Cpu {
-        let mut choice = fastest_cpu(host, false);
-        choice.why = match choice.variant {
-            Variant::V3 => "backend = cpu in config.toml; the CPU has AVX2, FMA and F16C",
-            _ => "backend = cpu in config.toml",
-        };
-        return choice;
-    }
-    if host.has(Variant::Vulkan) && host.vulkan_works() {
-        let why = if setting == BackendChoice::Gpu {
-            "backend = gpu in config.toml, and a Vulkan device answered the probe"
-        } else {
-            "a Vulkan device answered the probe"
-        };
-        return chose(Variant::Vulkan, why);
-    }
-    let mut choice = fastest_cpu(host, true);
-    if setting == BackendChoice::Gpu {
-        choice.why = "backend = gpu in config.toml, but no Vulkan device answered the probe; running on the CPU";
-        choice.warn = true;
-    }
-    choice
 }
 
 /// `backend` as `config.toml` sets it: `auto` when the file is missing, cannot be read or is not valid, since the
@@ -267,37 +147,6 @@ pub fn features_from_cmake_args(args: &str, arch: &str) -> Vec<String> {
     out
 }
 
-/// The build this is: the Vulkan build, else the CPU level of its ggml (`AVX2` among its CPU features is the
-/// x86-64-v3 build, which development and CI builds are too).
-pub fn this_build() -> Variant {
-    build_of(cfg!(feature = "vulkan"), cpu_features().as_deref())
-}
-
-/// The build with the engine's Vulkan backend (`vulkan`) or ggml's compile-time CPU `features`.
-pub fn build_of(vulkan: bool, features: Option<&[String]>) -> Variant {
-    if vulkan {
-        Variant::Vulkan
-    } else if cpu_level_of(features) == "v3" {
-        Variant::V3
-    } else {
-        Variant::Baseline
-    }
-}
-
-/// The CPU level ggml is built for here: `v3` or `baseline` (the release's Vulkan build has baseline CPU code).
-pub fn cpu_level() -> &'static str {
-    cpu_level_of(cpu_features().as_deref())
-}
-
-/// `v3` when ggml's compile-time CPU `features` include AVX2 (x86-64-v3), else `baseline`.
-pub fn cpu_level_of(features: Option<&[String]>) -> &'static str {
-    if features.is_some_and(|f| f.iter().any(|n| n == "AVX2")) {
-        "v3"
-    } else {
-        "baseline"
-    }
-}
-
 /// The backend the engine runs the model on here, as `hello` reports it (add-voice-dictation design 5).
 pub fn backend() -> Backend {
     backend_of(cfg!(feature = "vulkan"), usize::from(gpu().is_some()))
@@ -330,21 +179,14 @@ pub fn setting_note(gpu_support: bool, setting: BackendChoice) -> Option<&'stati
     )
 }
 
-/// Whether this Earful can run on a GPU: this is a Vulkan build, or its release folder has one.
+/// Whether this Earful can run on a GPU: its install has the Vulkan worker build ([`install_has_vulkan`]).
 pub fn gpu_support() -> bool {
-    cfg!(feature = "vulkan")
-        || std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(release_has_vulkan))
-            .unwrap_or(false)
+    std::env::current_exe().is_ok_and(|exe| install_has_vulkan(&exe))
 }
 
-/// Whether `dir`, the folder of the running binary, belongs to a release with a Vulkan build: the entry point's
-/// folder (`libexec/earful-vulkan` next to it), or `libexec/` itself when a CPU build was handed over to.
-pub fn release_has_vulkan(dir: &Path) -> bool {
-    let name = Variant::Vulkan.file_name().unwrap_or_default();
-    dir.join("libexec").join(name).is_file()
-        || (dir.file_name().is_some_and(|n| n == "libexec") && dir.join(name).is_file())
+/// Whether the worker builds for the service at `exe` include the Vulkan one (`earful::worker::locate`).
+pub fn install_has_vulkan(exe: &Path) -> bool {
+    crate::worker::installed(exe).is_ok_and(|i| i.path(Variant::Vulkan).is_some())
 }
 
 /// The backends `hello` lists ([`gpu_support`]).
@@ -418,57 +260,6 @@ pub fn gpu() -> Option<transcribe_cpp::Device> {
     }
 }
 
-/// Runs `exe` with [`PROBE_ENV`] set and no input or output; true when it exits 0 within `timeout`. A child that
-/// does not finish in time is killed.
-pub fn probe(exe: &Path, timeout: Duration) -> bool {
-    let Ok(mut child) = Command::new(exe)
-        .env(PROBE_ENV, "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
-        }
-    }
-}
-
-/// The real machine, with the builds in `libexec`.
-pub struct Machine {
-    /// The `libexec/` folder next to the entry point.
-    pub libexec: PathBuf,
-}
-
-impl Machine {
-    fn path(&self, variant: Variant) -> Option<PathBuf> {
-        variant.file_name().map(|name| self.libexec.join(name))
-    }
-}
-
-impl Host for Machine {
-    fn has(&self, variant: Variant) -> bool {
-        variant == Variant::Baseline || self.path(variant).is_some_and(|p| p.is_file())
-    }
-    fn cpu_v3(&self) -> bool {
-        cpu_has_v3()
-    }
-    fn vulkan_works(&self) -> bool {
-        self.path(Variant::Vulkan)
-            .is_some_and(|p| probe(&p, PROBE_TIMEOUT))
-    }
-}
-
 /// Whether `args` (without the program name) run `serve`: its first word that is not a flag.
 pub fn is_serve(args: &[OsString]) -> bool {
     args.iter()
@@ -476,22 +267,9 @@ pub fn is_serve(args: &[OsString]) -> bool {
         .is_some_and(|a| a == "serve")
 }
 
-/// Answers the Vulkan probe: exit 0 when the engine's Vulkan backend lists a GPU (not a software rasteriser).
-fn probe_main() -> ExitCode {
-    if gpu().is_some() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
-}
-
-/// Called first by `main`: answers the probe, or execs another build for `serve`. Returns `None` when this build
-/// should go on and run the command itself.
+/// Called first by `main`: `serve` with the engine's variables starts again without them. Returns `None` when this
+/// process should go on and run the command itself.
 pub fn start() -> Option<ExitCode> {
-    // Only exactly "1": a stray or empty export must not turn every command into a probe.
-    if std::env::var_os(PROBE_ENV).is_some_and(|v| v == "1") {
-        return Some(probe_main());
-    }
     let mut args = std::env::args_os();
     let argv0 = args.next()?;
     let rest: Vec<OsString> = args.collect();
@@ -504,28 +282,6 @@ pub fn start() -> Option<ExitCode> {
     if std::env::vars_os().any(|(name, _)| is_engine_variable(&name)) {
         return Some(restart_without_engine_variables(argv0, &rest));
     }
-    let exe = std::env::current_exe().ok()?;
-    let machine = Machine {
-        libexec: exe.parent()?.join("libexec"),
-    };
-    if !machine.libexec.is_dir() {
-        return None;
-    }
-    let forced = std::env::var(OVERRIDE_ENV).ok().filter(|v| !v.is_empty());
-    let parsed = forced.as_deref().and_then(Variant::parse);
-    if let (Some(name), None) = (&forced, parsed) {
-        eprintln!("earful: warning: {OVERRIDE_ENV}={name} is not cpu, v3 or vulkan; ignoring it");
-    }
-    let choice = choose(&machine, parsed, configured_backend());
-    let level = if choice.warn { "warning" } else { "info" };
-    eprintln!(
-        "earful: {level}: running the {} build: {}",
-        choice.variant.name(),
-        choice.why
-    );
-    let target = machine.path(choice.variant)?;
-    exec(&target, argv0, &rest);
-    // exec returned, so it failed: run here, on the baseline build.
     None
 }
 
@@ -548,48 +304,12 @@ fn restart_without_engine_variables(_argv0: OsString, _args: &[OsString]) -> Exi
     ExitCode::FAILURE
 }
 
-#[cfg(unix)]
-fn exec(target: &Path, argv0: OsString, args: &[OsString]) {
-    use std::os::unix::process::CommandExt;
-    let err = without_engine_variables(Command::new(target).arg0(argv0).args(args)).exec();
-    eprintln!(
-        "earful: cannot start {}: {err}; running on the CPU",
-        target.display()
-    );
-}
-
 #[cfg(not(unix))]
 fn exec(_target: &Path, _argv0: OsString, _args: &[OsString]) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
-
-    struct Fake {
-        v3: bool,
-        vulkan: bool,
-        cpu_v3: bool,
-        vulkan_works: bool,
-        probed: Cell<bool>,
-    }
-
-    impl Host for Fake {
-        fn has(&self, variant: Variant) -> bool {
-            match variant {
-                Variant::Baseline => true,
-                Variant::V3 => self.v3,
-                Variant::Vulkan => self.vulkan,
-            }
-        }
-        fn cpu_v3(&self) -> bool {
-            self.cpu_v3
-        }
-        fn vulkan_works(&self) -> bool {
-            self.probed.set(true);
-            self.vulkan_works
-        }
-    }
 
     #[test]
     fn reads_the_cpu_features_from_the_build_settings() {
@@ -628,26 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn names_this_build_from_its_features() {
-        let f = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        let v3 = f(&[
-            "SSE3", "SSSE3", "AVX", "AVX2", "F16C", "FMA", "BMI2", "REPACK",
-        ]);
-        assert_eq!(build_of(false, Some(&v3)), Variant::V3);
-        assert_eq!(build_of(false, Some(&f(&["REPACK"]))), Variant::Baseline);
-        assert_eq!(
-            build_of(false, Some(&f(&["NEON", "ARM_FMA"]))),
-            Variant::Baseline
-        );
-        assert_eq!(build_of(false, None), Variant::Baseline);
-        // The Vulkan build has baseline CPU code; it is named for its GPU backend.
-        assert_eq!(build_of(true, Some(&f(&["REPACK"]))), Variant::Vulkan);
-        assert_eq!(cpu_level_of(Some(&v3)), "v3");
-        assert_eq!(cpu_level_of(Some(&f(&["NEON"]))), "baseline");
-        assert_eq!(cpu_level_of(None), "baseline");
-    }
-
-    #[test]
     fn reports_vulkan_only_when_the_engine_runs_on_a_device() {
         assert_eq!(backend_of(false, 0), Backend::Cpu);
         assert_eq!(backend_of(false, 2), Backend::Cpu);
@@ -682,105 +382,10 @@ mod tests {
     }
 
     #[test]
-    fn this_build_reports_its_backend() {
-        if cfg!(feature = "vulkan") {
-            assert_eq!(this_build(), Variant::Vulkan);
-        } else {
-            assert_ne!(this_build(), Variant::Vulkan);
+    fn a_build_without_vulkan_reports_the_cpu() {
+        if !cfg!(feature = "vulkan") {
             assert_eq!(backend(), Backend::Cpu);
         }
-    }
-
-    fn choose0(host: &Fake) -> Variant {
-        choose(host, None, BackendChoice::Auto).variant
-    }
-
-    #[test]
-    fn the_override_wins_without_a_probe_and_falls_back_when_missing() {
-        let host = fake(true, true, false, true);
-        assert_eq!(
-            choose(&host, Some(Variant::Baseline), BackendChoice::Gpu).variant,
-            Variant::Baseline
-        );
-        assert!(!host.probed.get());
-        assert_eq!(
-            choose(&host, Some(Variant::V3), BackendChoice::Auto).variant,
-            Variant::V3
-        );
-        assert_eq!(
-            choose(
-                &fake(false, true, true, true),
-                Some(Variant::V3),
-                BackendChoice::Auto
-            )
-            .variant,
-            Variant::Baseline
-        );
-        assert_eq!(Variant::parse("cpu"), Some(Variant::Baseline));
-        assert_eq!(Variant::parse("vulkan"), Some(Variant::Vulkan));
-        assert_eq!(Variant::parse("gpu"), None);
-    }
-
-    fn fake(v3: bool, vulkan: bool, cpu_v3: bool, vulkan_works: bool) -> Fake {
-        Fake {
-            v3,
-            vulkan,
-            cpu_v3,
-            vulkan_works,
-            probed: Cell::new(false),
-        }
-    }
-
-    #[test]
-    fn backend_cpu_never_probes_and_picks_the_fastest_cpu_build() {
-        let host = fake(true, true, true, true);
-        let choice = choose(&host, None, BackendChoice::Cpu);
-        assert_eq!(choice.variant, Variant::V3);
-        assert!(choice.why.contains("backend = cpu"), "{}", choice.why);
-        assert!(!host.probed.get());
-        assert!(!choice.warn);
-        let host = fake(true, true, false, true);
-        assert_eq!(
-            choose(&host, None, BackendChoice::Cpu).variant,
-            Variant::Baseline
-        );
-        assert!(!host.probed.get());
-        // aarch64: no v3 build.
-        assert_eq!(
-            choose(&fake(false, true, true, true), None, BackendChoice::Cpu).variant,
-            Variant::Baseline
-        );
-    }
-
-    #[test]
-    fn backend_gpu_runs_vulkan_or_warns_and_runs_on_the_cpu() {
-        let choice = choose(&fake(true, true, true, true), None, BackendChoice::Gpu);
-        assert_eq!(choice.variant, Variant::Vulkan);
-        assert!(!choice.warn);
-        let choice = choose(&fake(true, true, true, false), None, BackendChoice::Gpu);
-        assert_eq!(choice.variant, Variant::V3);
-        assert!(choice.warn);
-        assert!(
-            choice.why.contains("no Vulkan device answered"),
-            "{}",
-            choice.why
-        );
-        // Auto falls back the same way, without the warning.
-        let choice = choose(&fake(true, true, true, false), None, BackendChoice::Auto);
-        assert_eq!(choice.variant, Variant::V3);
-        assert!(!choice.warn);
-    }
-
-    #[test]
-    fn earful_variant_wins_over_the_setting() {
-        let host = fake(true, true, true, true);
-        let choice = choose(&host, Some(Variant::Vulkan), BackendChoice::Cpu);
-        assert_eq!(choice.variant, Variant::Vulkan);
-        assert!(choice.why.contains("EARFUL_VARIANT"), "{}", choice.why);
-        assert_eq!(
-            choose(&host, Some(Variant::Baseline), BackendChoice::Gpu).variant,
-            Variant::Baseline
-        );
     }
 
     #[test]
@@ -809,49 +414,37 @@ mod tests {
     }
 
     #[test]
-    fn a_release_folder_with_a_vulkan_build_has_gpu_support() {
+    fn an_install_with_a_vulkan_worker_build_has_gpu_support() {
+        // The Vulkan worker build next to the others (isolate-speech-engine design 9), in each layout; a service
+        // build named `earful-vulkan` is not one.
         let root = crate::scratch::Scratch::new("earful-gpu-support");
-        std::fs::create_dir_all(root.join("libexec")).unwrap();
-        // A folder without a Vulkan build: development builds, Nix.
-        assert!(!release_has_vulkan(&root));
-        assert!(!release_has_vulkan(&root.join("libexec")));
-        std::fs::write(root.join("libexec/earful-vulkan"), "").unwrap();
-        // The entry point, and a CPU build it handed over to in `libexec/`.
-        assert!(release_has_vulkan(&root));
-        assert!(release_has_vulkan(&root.join("libexec")));
-    }
-
-    #[test]
-    fn picks_vulkan_when_a_device_starts() {
-        assert_eq!(choose0(&fake(true, true, true, true)), Variant::Vulkan);
-        assert_eq!(choose0(&fake(true, true, false, true)), Variant::Vulkan);
-    }
-
-    #[test]
-    fn picks_v3_on_a_cpu_with_avx2_when_vulkan_fails() {
-        assert_eq!(choose0(&fake(true, true, true, false)), Variant::V3);
-        assert_eq!(choose0(&fake(true, false, true, false)), Variant::V3);
-    }
-
-    #[test]
-    fn picks_the_baseline_on_a_cpu_without_avx2() {
-        assert_eq!(choose0(&fake(true, true, false, false)), Variant::Baseline);
-    }
-
-    #[test]
-    fn aarch64_has_no_v3_build() {
-        assert_eq!(choose0(&fake(false, true, true, false)), Variant::Baseline);
-        assert_eq!(choose0(&fake(false, true, true, true)), Variant::Vulkan);
-    }
-
-    #[test]
-    fn development_builds_never_probe() {
-        let host = fake(false, false, true, true);
-        assert_eq!(
-            choose(&host, None, BackendChoice::Auto).variant,
-            Variant::Baseline
+        let put = |file: &str| {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        assert!(
+            !install_has_vulkan(&root.join("earful")),
+            "no worker at all"
         );
-        assert!(!host.probed.get());
+        put("libexec/earful-transcribe");
+        put("libexec/earful-vulkan");
+        assert!(!install_has_vulkan(&root.join("earful")));
+        put("libexec/earful-transcribe-vulkan");
+        assert!(install_has_vulkan(&root.join("earful")));
+        put("nix/bin/earful");
+        put("nix/libexec/earful/earful-transcribe");
+        assert!(!install_has_vulkan(&root.join("nix/bin/earful")));
+        put("nix/libexec/earful/earful-transcribe-vulkan");
+        assert!(install_has_vulkan(&root.join("nix/bin/earful")));
+    }
+
+    #[test]
+    fn earful_variant_names_the_builds() {
+        assert_eq!(Variant::parse("cpu"), Some(Variant::Baseline));
+        assert_eq!(Variant::parse("v3"), Some(Variant::V3));
+        assert_eq!(Variant::parse("vulkan"), Some(Variant::Vulkan));
+        assert_eq!(Variant::parse("gpu"), None);
     }
 
     #[test]
@@ -867,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn hands_over_only_for_serve() {
+    fn restarts_without_engine_variables_only_for_serve() {
         let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
         assert!(is_serve(&args(&["serve"])));
         assert!(is_serve(&args(&["--json", "serve", "--detach"])));
@@ -875,61 +468,5 @@ mod tests {
         assert!(!is_serve(&args(&["status"])));
         assert!(!is_serve(&args(&["service", "connect"])));
         assert!(!is_serve(&args(&["version", "serve"])));
-    }
-
-    #[cfg(unix)]
-    mod probes {
-        use super::super::*;
-
-        /// Writes the fake build from a child process. Written from this one, a child that another test forks
-        /// at that moment inherits the open file until it execs, and running the script then fails with "text
-        /// file busy" (ETXTBSY). Renaming the file would not help: the open file is the same inode.
-        fn script(dir: &Path, body: &str) -> PathBuf {
-            use std::io::Write;
-            let path = dir.join("earful-vulkan");
-            let mut child = Command::new("sh")
-                .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-                .arg(&path)
-                .stdin(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut stdin = child.stdin.take().unwrap();
-            write!(stdin, "#!/bin/sh\n{body}\n").unwrap();
-            drop(stdin);
-            assert!(child.wait().unwrap().success());
-            path
-        }
-
-        fn dir(name: &str) -> crate::scratch::Scratch {
-            crate::scratch::Scratch::new(&format!("earful-variant-{name}"))
-        }
-
-        #[test]
-        fn a_device_passes() {
-            let d = dir("ok");
-            assert!(probe(
-                &script(&d, &format!("[ \"${PROBE_ENV}\" = 1 ]")),
-                PROBE_TIMEOUT
-            ));
-        }
-
-        #[test]
-        fn no_device_or_no_loader_fails() {
-            let d = dir("fail");
-            // ld.so exits 127 when libvulkan.so.1 is missing.
-            assert!(!probe(&script(&d, "exit 127"), PROBE_TIMEOUT));
-            assert!(!probe(&d.join("missing"), PROBE_TIMEOUT));
-        }
-
-        #[test]
-        fn a_hanging_driver_fails_after_the_timeout() {
-            let d = dir("hang");
-            let fakes = crate::hang::Fakes::new();
-            let driver = script(&d, &format!("exec {}", fakes.hang()));
-            assert!(!crate::hang::within("the probe", move || {
-                // timing: the probe's own timeout, which this test is about
-                probe(&driver, Duration::from_millis(200))
-            }));
-        }
     }
 }
