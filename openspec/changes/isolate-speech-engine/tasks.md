@@ -221,7 +221,8 @@ push-blocking tests (`nightly-performance`).
   - Left for part 2: the GPU crash to CPU (retry once, `backend = "cpu"` saved unless `EARFUL_VARIANT`, the
     `gpu_fallback` note), which needs the Vulkan worker (4.3) and the note's value (4.8); the release `serve` on the
     worker (4.1's note); both done (#229, #230, #236). Service-level tests of the spec's scenarios once the
-    service's clock can be faked are a follow-up: the scenarios are tested on the worker client and the transcriber
+    service's clock can be faked are a follow-up, #246: the scenarios are tested on the worker client and the
+    transcriber
   - Done in #225, #229 and #230, with #236 for the release `serve`
 - [x] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found

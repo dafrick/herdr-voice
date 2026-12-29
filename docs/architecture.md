@@ -192,8 +192,9 @@ every clipboard write joins lines too, as a paste into a terminal could otherwis
   process of the person's reaches its memory or token through `/proc`.
 - **Speech engine worker:** the speech engine (transcribe.cpp, ADR 0022) runs only in `earful-transcribe`, a child
   process the service starts, supervises, restarts and kills; the service links no engine. The worker is confined
-  before it reads a model (no network, no other programs or processes, reads only the models folder and, on a GPU
-  build, what the driver needs), gets each checked model as an open file and the audio over a socket pair, and keeps the
+  before it reads a model (no network, no other programs or processes, no writes but a GPU build's shader cache;
+  with Landlock, reads only the models folder and, on a GPU build, what the driver needs; without Landlock, only
+  catalogue models on the CPU), gets each checked model as an open file and the audio over a socket pair, and keeps the
   model warm across dictations. A crash or hang costs only the dictation it was running; a GPU crash falls back to the
   CPU. The service picks one of the builds installed with it (CPU, x86-64-v3, Vulkan) by the `backend` setting.
   How and why: `openspec/changes/isolate-speech-engine/design.md` until it is archived.
