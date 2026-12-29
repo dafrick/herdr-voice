@@ -1,5 +1,5 @@
 {
-  "about": "Every metric the nightly performance job may record (nightly-performance design 5): its unit, the largest value a run may report, which way is better, its kind (for the tolerance of design 8) and the spec budget, if any, and what a run needs to measure it: test-mode (always), model (the real models), gpu (a Vulkan device) or release (the release build). A run that reports a name not listed here, or a value out of bounds, is refused.",
+  "about": "Every metric the nightly performance job may record (nightly-performance design 5): its unit, the largest value a run may report, which way is better, its kind (for the tolerance of design 8) and the spec budget, if any, and what a run needs to measure it: test-mode (always), model (the real models), gpu (a Vulkan device: a render node in /dev/dri) or release (the release build). A run that reports a name not listed here, or a value out of bounds, is refused.",
   "models": {
     "about": "The model files the model metrics use, by role, from tests/models/models.json; `just perf-run` fetches them into $XDG_CACHE_HOME/earful-test-models/.",
     "tiny": "ggml-tiny.bin",
@@ -80,6 +80,14 @@
     },
     {
       "name": "stop_to_text_ms.base.vulkan",
+      "unit": "ms",
+      "max": 600000,
+      "better": "lower",
+      "kind": "time",
+      "needs": "gpu"
+    },
+    {
+      "name": "stop_to_text_ms.base.vulkan.cold",
       "unit": "ms",
       "max": 600000,
       "better": "lower",
@@ -227,6 +235,44 @@
       "max": 600000,
       "better": "lower",
       "kind": "calibration",
+      "needs": "test-mode"
+    },
+    {
+      "name": "worker_start_ms.cpu",
+      "unit": "ms",
+      "max": 600000,
+      "better": "lower",
+      "kind": "time",
+      "budget": {
+        "max": 100
+      },
+      "needs": "model"
+    },
+    {
+      "name": "worker_start_ms.vulkan",
+      "unit": "ms",
+      "max": 600000,
+      "better": "lower",
+      "kind": "time",
+      "needs": "gpu"
+    },
+    {
+      "name": "worker_restart_ms",
+      "unit": "ms",
+      "max": 600000,
+      "better": "lower",
+      "kind": "time",
+      "needs": "model"
+    },
+    {
+      "name": "ipc_ms.5min",
+      "unit": "ms",
+      "max": 600000,
+      "better": "lower",
+      "kind": "time",
+      "budget": {
+        "max": 50
+      },
       "needs": "test-mode"
     }
   ]

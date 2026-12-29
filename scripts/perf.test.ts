@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeTree } from "./lib/fixture.ts";
 import { repoRoot } from "./lib/repo.ts";
 import { readModels } from "./model-cache.ts";
-import { checkRuns, missingModels, perfModels, readMetrics, runCount } from "./perf.ts";
+import { checkRuns, hasRenderNode, measured, missingModels, perfModels, readMetrics, runCount } from "./perf.ts";
 
 const metrics = readMetrics();
 const line = (metric: string, value: number, unit = "ms") => JSON.stringify({ metric, value, unit });
@@ -56,7 +56,7 @@ test("a run that lacks a metric its build can measure fails with the metric's na
 test("the test-mode build measures every metric that needs nothing more", () => {
   assert.deepEqual(testMode.map((m) => m.name).sort(), [
     "cancel_ms.download", "cancel_ms.recording", "cancel_ms.transcribing", "cpu_calibration_ms", "device_level_rate_hz",
-    "exit_ms", "level_rate_hz", "level_stop_ms", "service_start_ms", "start_to_recording_ms", "state_burst_late_ms",
+    "exit_ms", "ipc_ms.5min", "level_rate_hz", "level_stop_ms", "service_start_ms", "start_to_recording_ms", "state_burst_late_ms",
     "state_publish_ms", "stop_to_transcribing_ms",
   ]);
   assert.ok(metrics.every((m) => ["test-mode", "model", "gpu", "release"].includes(m.needs)));
@@ -75,4 +75,39 @@ test("a run with the models must record the model metrics too", () => {
   const { problems } = checkRuns([good], metrics, ["test-mode", "model"]);
   const model = metrics.filter((m) => m.needs === "model").map((m) => m.name).sort();
   assert.deepEqual(problems, [`run 1: ${model.join(", ")} not recorded`]);
+});
+
+test("the worker's metrics (isolate-speech-engine design 14) are listed, with their budgets", () => {
+  const byName = new Map(metrics.map((m) => [m.name, m]));
+  const want: [string, string, { max: number } | undefined][] = [
+    ["worker_start_ms.cpu", "model", { max: 100 }],
+    ["worker_start_ms.vulkan", "gpu", undefined],
+    ["worker_restart_ms", "model", undefined],
+    ["ipc_ms.5min", "test-mode", { max: 50 }],
+    ["stop_to_text_ms.base.vulkan.cold", "gpu", undefined],
+  ];
+  for (const [name, needs, budget] of want) {
+    const m = byName.get(name);
+    assert.ok(m, `${name} is not in metrics.json`);
+    assert.equal(m.unit, "ms", name);
+    assert.equal(m.needs, needs, name);
+    assert.deepEqual(m.budget, budget, name);
+  }
+});
+
+test("a machine with a GPU render node measures the GPU metrics too; one without does not", () => {
+  const gpu = makeTree({ "renderD128": "", "card0": "" });
+  const none = makeTree({ "card0": "" });
+  assert.equal(hasRenderNode(gpu), true);
+  assert.equal(hasRenderNode(none), false);
+  assert.equal(hasRenderNode(join(none, "missing")), false);
+  assert.deepEqual(measured(gpu), ["test-mode", "model", "gpu"]);
+  assert.deepEqual(measured(none), ["test-mode", "model"]);
+});
+
+test("a run on a GPU machine must record the GPU metrics", () => {
+  const { problems } = checkRuns([good], metrics, ["test-mode", "gpu"]);
+  const gpu = metrics.filter((m) => m.needs === "gpu").map((m) => m.name).sort();
+  assert.deepEqual(gpu, ["rtf.base.vulkan", "stop_to_text_ms.base.vulkan", "stop_to_text_ms.base.vulkan.cold", "worker_start_ms.vulkan"]);
+  assert.deepEqual(problems, [`run 1: ${gpu.join(", ")} not recorded`]);
 });

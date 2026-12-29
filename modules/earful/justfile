@@ -86,6 +86,20 @@ earful-model-worker-build:
     mkdir -p {{source_directory()}}/target/model-worker
     cp {{source_directory()}}/target/release/earful-transcribe {{source_directory()}}/target/model-worker/earful-transcribe
 
+# Build the release engine worker with test mode (its scripted engine, CPU) into target/perf-worker/, where the measurements time the channel without the engine's own work (isolate-speech-engine design 14, ipc_ms): a copy, as for earful-model-worker-build
+[group('dev')]
+earful-perf-worker-build:
+    cargo build --locked --release --manifest-path {{source_directory()}}/Cargo.toml -p earful-transcribe --bin earful-transcribe --features test-mode
+    mkdir -p {{source_directory()}}/target/perf-worker
+    cp {{source_directory()}}/target/release/earful-transcribe {{source_directory()}}/target/perf-worker/earful-transcribe
+
+# Build the release Vulkan engine worker (no test mode) into target/vulkan-worker/, where the GPU measurements run the engine (isolate-speech-engine design 14): a copy, as for earful-model-worker-build; `just perf-run` builds it only on a machine with a GPU render node
+[group('dev')]
+earful-vulkan-worker-build:
+    cargo build --locked --release --manifest-path {{source_directory()}}/Cargo.toml -p earful-transcribe --bin earful-transcribe --features vulkan
+    mkdir -p {{source_directory()}}/target/vulkan-worker
+    cp {{source_directory()}}/target/release/earful-transcribe {{source_directory()}}/target/vulkan-worker/earful-transcribe
+
 # Build Earful and its engine worker with test mode for the user journeys (ADR 0021) into target/journey/, side by side as the service finds its worker; never a release build
 [group('dev')]
 earful-test-mode-build: earful-test-worker-build

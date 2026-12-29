@@ -23,3 +23,4 @@ mod models;
     reason = "the measurements use only some of the shared helpers"
 )]
 mod svc_common;
+mod worker;
