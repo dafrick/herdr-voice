@@ -527,27 +527,39 @@ fn no_clipboard_keeps_the_text() {
     });
 }
 
-#[test]
-fn the_log_holds_no_dictated_text_and_no_token() {
-    // The log is for people to read and send with a bug report (add-service-log design 2; ADR 0013): states, names
-    // and errors, never what was said or the token. One dictation is copied, one returned and read back.
-    let words = "papaya submarine lighthouse";
-    let script = json!({"version": 1,
-        "transcripts": [{"result": "text", "text": words}, {"result": "text", "text": words}],
-        "clipboard": {"to": "file", "path": "ses-clipboard.txt"}});
-    let config = "[[rules]]\nfrom = \"lighthouse\"\nto = \"harbour light\"\n";
-    let (env, info) = serve_script("logtext", script, Some(config));
-    rt().block_on(async {
-        let mut ws = connect_hello_as(&info, "logger").await;
-        subscribe(&mut ws, json!(["state", "result"])).await;
-        let id = start(&mut ws, json!({"sink": "clipboard"})).await;
-        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        assert_eq!(idle(&mut ws).await["code"], "copied");
-        let id = start(&mut ws, json!({"sink": "return"})).await;
-        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        idle(&mut ws).await;
-        ok(&mut ws, "result.last", json!({})).await;
-    });
+/// The words every privacy test dictates, and a rule that turns one into another word.
+const SECRET_WORDS: &str = "papaya submarine lighthouse";
+const SECRET_RULE: &str = "[[rules]]\nfrom = \"lighthouse\"\nto = \"harbour light\"\n";
+
+/// A test-mode service whose every dictation says [`SECRET_WORDS`], with `clipboard` and `vars`.
+fn serve_secret(
+    name: &str,
+    clipboard: Value,
+    vars: &[(&str, &std::ffi::OsStr)],
+) -> (TestEnv, ConnectionInfo) {
+    let mut env = TestEnv::new(&format!("ses-{name}"));
+    env.write_config(SECRET_RULE);
+    let transcripts = vec![json!({"result": "text", "text": SECRET_WORDS}); 8];
+    let script = json!({"version": 1, "transcripts": transcripts, "clipboard": clipboard});
+    let file = env.root.join("ses-script.json");
+    fs::write(&file, script.to_string()).unwrap();
+    let info = env.serve_with_env(&["--test-script", file.to_str().unwrap()], vars);
+    (env, info)
+}
+
+/// One dictation to `sink` (and `target`), finished at once; its outcome.
+async fn dictate(ws: &mut Ws, sink: &str, target: Option<Value>) -> Value {
+    let mut params = json!({ "sink": sink });
+    if let Some(target) = target {
+        params["target"] = target;
+    }
+    let id = start(ws, params).await;
+    ok(ws, "dictation.finish", json!({ "id": id })).await;
+    idle(ws).await
+}
+
+/// Stops the service and checks that its log has lines, but none of the dictated words and not the token.
+fn assert_log_is_clean(env: &TestEnv, info: &ConnectionInfo) {
     let (code, _) = env.run_json(&["service", "stop", "--json"]);
     assert_eq!(code, 0);
     let log = wait_for(|| Some(env.log_text()).filter(|t| t.contains("earful: stopped")))
@@ -558,6 +570,193 @@ fn the_log_holds_no_dictated_text_and_no_token() {
         assert!(!log.contains(word), "{word} in the log: {log}");
     }
     assert!(!log.contains(&info.token), "the token in the log: {log}");
+}
+
+#[test]
+fn the_log_holds_no_dictated_text_and_no_token() {
+    // The log is for people to read and send with a bug report (add-service-log design 2; ADR 0013): states, names
+    // and errors, never what was said or the token. Delivered: copied, and returned and read back.
+    let clipboard = json!({"to": "file", "path": "ses-clipboard.txt"});
+    let (env, info) = serve_secret("logtext", clipboard, &[]);
+    rt().block_on(async {
+        let mut ws = connect_hello_as(&info, "logger").await;
+        subscribe(&mut ws, json!(["state", "result"])).await;
+        assert_eq!(dictate(&mut ws, "clipboard", None).await["code"], "copied");
+        dictate(&mut ws, "return", None).await;
+        ok(&mut ws, "result.last", json!({})).await;
+        ok(&mut ws, "result.copy", json!({})).await;
+    });
+    assert_log_is_clean(&env, &info);
+}
+
+#[test]
+fn a_failed_delivery_logs_why_but_not_the_text() {
+    // The paths where the text and a logged line meet: a delivery's detail is logged (session::run), so a
+    // clipboard that fails keeps the text and says why without it, and a sink whose clipboard panics with the
+    // text in its message logs only that it panicked.
+    let (env, info) = serve_secret("logkept", json!({"to": "unavailable"}), &[]);
+    rt().block_on(async {
+        let mut ws = connect_hello_as(&info, "logger").await;
+        let outcome = dictate(&mut ws, "clipboard", None).await;
+        assert_eq!(outcome["code"], "kept", "{outcome}");
+        assert_eq!(
+            error_code(&mut ws, "result.copy", json!({})).await,
+            "clipboard_unavailable"
+        );
+    });
+    let log = env.log_text();
+    assert!(
+        log.contains("the clipboard is not available"),
+        "why it was kept: {log}"
+    );
+    assert_log_is_clean(&env, &info);
+
+    let (env, info) = serve_secret("logpanic", json!({"to": "panics"}), &[]);
+    rt().block_on(async {
+        let mut ws = connect_hello_as(&info, "logger").await;
+        let outcome = dictate(&mut ws, "clipboard", None).await;
+        assert_ne!(outcome["code"], "copied", "{outcome}");
+        call(&mut ws, 9, "result.copy", json!({})).await;
+    });
+    let log = env.log_text();
+    assert!(log.contains("panicked; its message is not logged"), "{log}");
+    assert_log_is_clean(&env, &info);
+}
+
+/// An isolated herdr-core for one test, with its own folders, stopped on drop; its watchdog kills what is left
+/// of it (its processes keep `XDG_RUNTIME_DIR`) and removes its folder. `None` (skip) without `hc` outside CI.
+#[cfg(feature = "sink-herdr")]
+struct HerdrCore {
+    root: PathBuf,
+    _reaper: common::reaper::Reaper,
+}
+
+#[cfg(feature = "sink-herdr")]
+impl HerdrCore {
+    fn start(name: &str) -> Option<HerdrCore> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if !std::env::split_paths(&path).any(|d| d.join("hc").is_file()) {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "hc is not on PATH; CI runs these tests in the dev shell"
+            );
+            eprintln!("skipped: hc is not on PATH (the Linux dev shell has it)");
+            return None;
+        }
+        // A short folder: herdr-core's sockets under it must stay within a socket path's 107 bytes.
+        let temp = std::env::temp_dir();
+        let base = if temp.as_os_str().len() <= 40 {
+            temp
+        } else {
+            PathBuf::from("/tmp")
+        };
+        let root = base.join(format!("ses-hc-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for dir in ["run", "state", "config", "home"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let run = root.join("run");
+        let reaper =
+            common::reaper::Reaper::new("XDG_RUNTIME_DIR", run.to_str().unwrap(), Some(&root));
+        let core = HerdrCore {
+            root,
+            _reaper: reaper,
+        };
+        core.json(&["server", "start"]);
+        Some(core)
+    }
+
+    fn env(&self) -> Vec<(&'static str, std::ffi::OsString)> {
+        let r = &self.root;
+        vec![
+            ("PATH", std::env::var_os("PATH").unwrap_or_default()),
+            ("HOME", r.join("home").into()),
+            ("SHELL", "/bin/sh".into()),
+            ("HC_SESSION", "ses".into()),
+            ("XDG_RUNTIME_DIR", r.join("run").into()),
+            ("XDG_STATE_HOME", r.join("state").into()),
+            ("XDG_CONFIG_HOME", r.join("config").into()),
+            ("HERDR_TELEMETRY", "0".into()),
+            ("DO_NOT_TRACK", "1".into()),
+        ]
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let out = std::process::Command::new("hc")
+            .env_clear()
+            .envs(self.env())
+            .arg("--json")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "hc {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    /// The socket the service reaches it at (`HC_SOCKET`).
+    fn socket(&self) -> PathBuf {
+        self.root.join("run/herdr-core/ses.sock")
+    }
+
+    /// A terminal that only waits; its address.
+    fn terminal(&self) -> String {
+        // timing: the terminal's program, which the test kills; nothing waits for it
+        let t = self.json(&["run", "--bg", "--no-notify", "sh", "-c", "sleep 600"]);
+        t["address"].as_str().unwrap().to_owned()
+    }
+}
+
+#[cfg(feature = "sink-herdr")]
+impl Drop for HerdrCore {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("hc")
+            .env_clear()
+            .envs(self.env())
+            .args(["server", "stop"])
+            .stdin(std::process::Stdio::null())
+            .output();
+    }
+}
+
+#[cfg(feature = "sink-herdr")]
+#[test]
+fn a_herdr_target_that_is_gone_logs_no_text() {
+    // The herdr sink's fallback (sink::fallback): the terminal closes before the text arrives, so the text goes to
+    // the clipboard, or is kept with the clipboard's error as its detail, which is logged.
+    let Some(core) = HerdrCore::start("gone") else {
+        return;
+    };
+    let socket = core.socket();
+    for (name, clipboard, want) in [
+        (
+            "loggone",
+            json!({"to": "file", "path": "ses-clipboard.txt"}),
+            "fallback_copied",
+        ),
+        ("loggonekept", json!({"to": "unavailable"}), "kept"),
+    ] {
+        let (env, info) = serve_secret(name, clipboard, &[("HC_SOCKET", socket.as_os_str())]);
+        rt().block_on(async {
+            let mut ws = connect_hello_as(&info, "herdr-voice").await;
+            subscribe(&mut ws, json!(["state"])).await;
+            let address = core.terminal();
+            let id = start(
+                &mut ws,
+                json!({"sink": "herdr-terminal", "target": {"terminal": address}}),
+            )
+            .await;
+            core.json(&["kill", &address]);
+            ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+            let outcome = idle(&mut ws).await;
+            assert_eq!(outcome["code"], want, "{outcome}");
+        });
+        assert_log_is_clean(&env, &info);
+    }
 }
 
 #[test]

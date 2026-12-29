@@ -212,6 +212,7 @@ test("uninstall, keeping the models: copies, options, key and float go; Earful's
   assert.deepEqual(r.failed, []);
   assert.ok(r.removed.includes("The toggle key, Ctrl+Space, in keys.json"));
   assert.ok(r.kept.some((k: string) => k.startsWith("Earful and its speech models")));
+  assert.ok(r.kept.includes("Earful's log (/home/p/.local/state/earful)"), "the report lists the log it kept");
   for (const key of SHARED_KEYS) assert.equal(key === UNINSTALLING_KEY ? typeof state.values[key] : state.values[key], key === UNINSTALLING_KEY ? "number" : null, key);
   assert.ok(uninstalling((k: string) => state.values[k]), "the mod stays off until its folder goes");
   assert.ok(removeModFolder(io));

@@ -91,7 +91,17 @@ fn private_dir(dir: &Path) -> io::Result<()> {
     match DirBuilder::new().mode(0o700).create(dir) {
         // The umask may have taken bits away; it cannot have added any.
         Ok(()) => fs::set_permissions(dir, Permissions::from_mode(0o700))?,
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            // A folder of this user's made wider by hand or by another tool is narrowed, as the file is; a link or
+            // another user's folder is refused below.
+            let meta = fs::symlink_metadata(dir)?;
+            if meta.file_type().is_dir()
+                && meta.uid() == rustix::process::getuid().as_raw()
+                && meta.mode() & 0o777 != 0o700
+            {
+                fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+            }
+        }
         Err(err) => return Err(err),
     }
     let meta = fs::symlink_metadata(dir)?;
@@ -109,10 +119,12 @@ fn open_file(path: &Path) -> io::Result<File> {
             path.display()
         )));
     }
+    // O_NOFOLLOW: a link put in place after the check above is refused, not followed.
     let file = OpenOptions::new()
         .append(true)
         .create(true)
         .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(path)?;
     let meta = file.metadata()?;
     if !meta.file_type().is_file()
@@ -203,6 +215,25 @@ fn log_panics() {
     }));
 }
 
+/// The prefix of the speech engine worker's stderr lines (`worker::stderr::clean`).
+const WORKER: &str = "earful-transcribe: ";
+
+/// Logs a line of the speech engine's owner (`worker::Setup::log`): its own lines as [`line`] does, the worker's
+/// stderr on stderr only. A worker holds the transcript, and one that misbehaves could print it; the file keeps
+/// none of what it prints (add-service-log design 2). Why a worker would not start reaches the file in the owner's
+/// own line.
+pub fn engine(text: &str) {
+    if from_worker(text) {
+        eprintln!("{text}");
+    } else {
+        line(text);
+    }
+}
+
+fn from_worker(text: &str) -> bool {
+    text.starts_with(WORKER)
+}
+
 /// Writes `line` to the log file only, for what stderr already shows another way (`serve`'s own error output).
 pub fn to_file(line: &str) {
     if let Some(log) = LOG.get() {
@@ -278,12 +309,31 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_others_can_open_or_a_linked_file_is_refused() {
-        let scratch = Scratch::new("log-refused");
+    fn the_workers_lines_stay_out_of_the_file_and_the_owners_go_in() {
+        assert!(from_worker("earful-transcribe: something it printed"));
+        assert!(!from_worker(
+            "earful: warning: the speech engine stopped while idle (signal 6); a new one starts when needed"
+        ));
+    }
+
+    #[test]
+    fn a_wider_folder_of_this_users_is_narrowed() {
+        let scratch = Scratch::new("log-narrowed");
         let open = scratch.join("open");
         fs::create_dir(&open).unwrap();
         fs::set_permissions(&open, Permissions::from_mode(0o755)).unwrap();
-        assert!(Log::open(&open, CAP).is_err());
+        Log::open(&open, CAP).unwrap();
+        assert_eq!(fs::metadata(&open).unwrap().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn a_linked_folder_or_a_linked_file_is_refused() {
+        let scratch = Scratch::new("log-refused");
+        let real = scratch.join("real");
+        fs::create_dir(&real).unwrap();
+        fs::set_permissions(&real, Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&real, scratch.join("linked")).unwrap();
+        assert!(Log::open(&scratch.join("linked"), CAP).is_err());
 
         let dir = scratch.join("earful");
         Log::open(&dir, CAP).unwrap();

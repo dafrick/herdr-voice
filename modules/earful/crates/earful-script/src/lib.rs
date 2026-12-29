@@ -239,6 +239,9 @@ pub enum ScriptClipboard {
     },
     /// No clipboard: every copy fails, as on a desktop without clipboard access.
     Unavailable,
+    /// Every copy panics with the text in its message, as a broken clipboard backend might: what the person said
+    /// must still stay out of the log (add-service-log design 2).
+    Panics,
 }
 
 /// The audio a test-mode service records.

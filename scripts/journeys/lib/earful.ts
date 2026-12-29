@@ -99,7 +99,7 @@ export interface Script {
   /** A gate: opening the microphone waits until this file (in the script's folder) exists; see `release`. */
   open_until?: string;
   transcripts?: Transcript[];
-  clipboard?: { to: "system" } | { to: "file"; path: string } | { to: "unavailable" };
+  clipboard?: { to: "system" } | { to: "file"; path: string } | { to: "unavailable" } | { to: "panics" };
   /**
    * A GPU speech engine worker, which a test-mode Earful tries first (Earful's `gpu_worker`): `devices` lets it pass
    * the probe, `faults` makes it crash (`{at: "run", fault: "abort"}`), and `start_until` holds its start until that
