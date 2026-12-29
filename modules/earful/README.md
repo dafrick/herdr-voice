@@ -165,6 +165,9 @@ system that lacks some of the safety features this needs, Earful still works, bu
 protects your files less; its log says so. Technical details:
 [`docs/architecture.md`](../../docs/architecture.md).
 
+**The log.** Earful keeps a small log at `~/.local/state/earful/earful.log`: what it did and why something failed,
+never what you said. Only you can read it, and it never grows past about 2 MiB.
+
 The only network use is downloading models, once, over HTTPS from Hugging Face (`huggingface.co` and its CDN; no
 other host, also after a redirect).
 
