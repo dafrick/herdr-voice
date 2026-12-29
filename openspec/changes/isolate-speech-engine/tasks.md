@@ -343,7 +343,8 @@ push-blocking tests (`nightly-performance`).
     (exit 1, "it finds no GPU render node"), which a CPU build under its name does not (exit 2 on `--shader-cache`).
     The release workflow is unchanged.
     The service's own variants (`libexec/earful-v3`, `-vulkan`) are gone since release `serve` uses the worker
-    (Part 4), and `binary_bytes` covers the folder, so the nightly metric does not count both
+    (Part 4), and `binary_bytes` sums the folder's builds (the baseline `earful` and the three worker builds; from
+    4.4's Part 1, before which it measured only the service)
   - When release switches to the worker: `worker::locate` trusts the folder of the `earful` it runs from, so a
     release run from a shared writable folder (such as `/tmp`) would run another user's `libexec/earful-transcribe`.
     The owner chose pinned hashes (design 5, "Pinned builds"), not rules on owners and modes: the tarball has
