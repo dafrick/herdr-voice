@@ -880,8 +880,12 @@ The mod renders `dictation.start`'s `error_model` error as "No speech model inst
   outcome `error_model`, the protocol's "no usable model, or inference failed", with a detail saying which.
 - **The install is broken** (no worker build found, a worker of another version, a worker that refuses to run
   because seccomp or another required part is missing): outcome `error_internal`, with a detail asking to
-  reinstall Earful (or, for seccomp, naming the kernel feature). These are not the model's fault, and setup cannot
-  fix them.
+  reinstall Earful (or, when the build cannot run on this system, saying so; the log names the missing part). These
+  are not the model's fault, and setup cannot fix them.
+- **What the person reads** (the owner's decision for the release, after #243): every detail above is one plain
+  sentence, such as "the speech engine stopped unexpectedly" or "the speech engine took too long and was stopped".
+  The chain of internals that led to it (the channel closed, the engine's own message, a file's path) goes to
+  Earful's log, with the dictation's id; the detail does not carry it.
 - **At install.** `earful version --json` reports the worker (decision 13) and exits with an error when no worker
   build is found or its version differs. The mod's install check already runs `earful version --json` and refuses
   an install that fails it (`mod/lib/install.js`), so a broken tarball is caught at install, not at the first

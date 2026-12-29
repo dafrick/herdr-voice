@@ -388,11 +388,10 @@ fn silence_and_model_errors_keep_nothing() {
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
         let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "error_model");
-        assert!(
-            outcome["detail"]
-                .as_str()
-                .unwrap()
-                .contains("model crashed")
+        // The engine's own words are the log's: the person reads one plain sentence (#243 follow-up).
+        assert_eq!(
+            outcome["detail"],
+            "the speech engine could not transcribe the recording"
         );
         assert_eq!(ok(&mut ws, "result.last", json!({})).await, Value::Null);
         assert_eq!(
@@ -1742,8 +1741,7 @@ fn a_dictation_runs_in_the_worker_and_a_crash_there_ends_only_that_one() {
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
         let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "error_model", "{outcome}");
-        let detail = outcome["detail"].as_str().unwrap_or_default();
-        assert!(detail.contains("the speech engine stopped"), "{detail}");
+        assert_eq!(outcome["detail"], "the speech engine stopped unexpectedly");
         fs::write(env.root.join("crashed-once"), "").unwrap();
         let id = start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
@@ -1773,13 +1771,11 @@ fn a_broken_install_ends_the_dictation_with_error_internal_and_asks_to_reinstall
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
         let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "error_internal", "{outcome}");
-        let detail = outcome["detail"].as_str().unwrap_or_default();
-        assert!(
-            detail.starts_with("Earful's install is broken: "),
-            "{detail}"
+        // Which file is missing is the log's; the person reads what to do.
+        assert_eq!(
+            outcome["detail"],
+            "Earful's install is broken; reinstall Earful"
         );
-        assert!(detail.contains("no-such-worker"), "{detail}");
-        assert!(detail.ends_with("; reinstall Earful"), "{detail}");
     });
 }
 

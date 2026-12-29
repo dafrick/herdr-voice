@@ -449,20 +449,23 @@ pub(super) async fn run(
             end(&inner, &id, Ending::code(OutcomeCode::Cancelled), notes);
             return;
         }
+        // The person reads one plain sentence; the log keeps the whole chain of why (#243 follow-up).
         Ok(Err(err @ (TranscribeError::Install(_) | TranscribeError::Unavailable(_)))) => {
+            eprintln!("earful: dictation {id} failed: {err}");
             end(
                 &inner,
                 &id,
-                Ending::detail(OutcomeCode::ErrorInternal, err.to_string()),
+                Ending::detail(OutcomeCode::ErrorInternal, err.detail()),
                 notes,
             );
             return;
         }
         Ok(Err(err)) => {
+            eprintln!("earful: dictation {id} failed: {err}");
             end(
                 &inner,
                 &id,
-                Ending::detail(OutcomeCode::ErrorModel, err.to_string()),
+                Ending::detail(OutcomeCode::ErrorModel, err.detail()),
                 notes,
             );
             return;

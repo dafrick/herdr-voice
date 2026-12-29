@@ -76,9 +76,9 @@ test("outcomes: none on success or cancel; the fallbacks say where the text went
 
 test("a failed dictation's Show carries what went wrong, in Earful's words, for the popup (#243)", () => {
   const out = (code: string, extra = {}) => outcomeForm({ id: "d-1", code, notes: [], at: "", ...extra });
-  const crashed = out("error_model", { detail: "transcription failed: the speech engine stopped: the channel closed" });
+  const crashed = out("error_model", { detail: "the speech engine stopped unexpectedly" });
   assert.deepEqual([crashed.text, crashed.action.label], ["Couldn't transcribe", "Show"]);
-  assert.deepEqual(crashed.failure, { title: "Couldn't transcribe", detail: "Transcription failed: the speech engine stopped: the channel closed." });
+  assert.deepEqual(crashed.failure, { title: "Couldn't transcribe", detail: "The speech engine stopped unexpectedly." });
   assert.deepEqual(out("error_model").failure, { title: "Couldn't transcribe", detail: "Earful gave no reason." });
   const broken = out("error_internal", { detail: "No speech engine build found. Reinstall Earful." });
   assert.deepEqual([broken.text, broken.action.label], ["Dictation failed", "Show"]);

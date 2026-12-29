@@ -273,7 +273,7 @@ pub enum Transcript {
     NoSpeech,
 }
 
-/// Why transcription failed. Both map to outcome `error_model`.
+/// Why transcription failed: `error_model`, or `error_internal` for an install that is broken or cannot run here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscribeError {
     /// The model file could not be loaded (missing, corrupt, out of memory).
@@ -283,7 +283,9 @@ pub enum TranscribeError {
         /// What went wrong.
         message: String,
     },
-    /// Inference failed or the worker stopped.
+    /// The speech engine failed: what the person reads, and the whole chain of why, for the log.
+    Engine(Plain, String),
+    /// Transcription could not run, in plain words (an unknown language, a scripted failure).
     Inference(String),
     /// The request was cancelled through its [`CancelToken`]; there is no result.
     Cancelled,
@@ -301,7 +303,7 @@ impl std::fmt::Display for TranscribeError {
             Self::Load { model, message } => {
                 write!(f, "cannot load model {}: {message}", model.display())
             }
-            Self::Inference(message) => write!(f, "transcription failed: {message}"),
+            Self::Engine(_, why) | Self::Inference(why) => write!(f, "transcription failed: {why}"),
             Self::Cancelled => f.write_str("transcription cancelled"),
             Self::Install(why) => write!(f, "Earful's install is broken: {why}; reinstall Earful"),
             Self::Unavailable(why) => {
@@ -312,6 +314,63 @@ impl std::fmt::Display for TranscribeError {
 }
 
 impl std::error::Error for TranscribeError {}
+
+impl TranscribeError {
+    /// The outcome's detail: one plain sentence for the person, without the chain of internals that led to it,
+    /// which the log keeps (the error's `Display`). The owner's decision for the release (#243 follow-up).
+    pub fn detail(&self) -> String {
+        match self {
+            Self::Engine(plain, _) => plain.to_string(),
+            Self::Load { message, .. } | Self::Inference(message) => message.clone(),
+            Self::Cancelled => "transcription cancelled".into(),
+            Self::Install(_) => "Earful's install is broken; reinstall Earful".into(),
+            Self::Unavailable(_) => {
+                "Earful's speech engine cannot run on this system; Earful's log says what it lacks"
+                    .into()
+            }
+        }
+    }
+}
+
+/// What went wrong with the speech engine, as the person reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plain {
+    /// It crashed, or broke the protocol, which is treated the same (design 5, 10).
+    Stopped,
+    /// A job or a write past its deadline: it hung and was killed.
+    TookTooLong,
+    TookTooLongToStart,
+    TookTooLongToLoad,
+    TookTooLongToStop,
+    /// It crashed again and again: the backoff holds the next start.
+    KeepsStopping,
+    CouldNotStart,
+    /// The engine itself answered that the job failed.
+    CouldNotTranscribe,
+    /// A reply over the job's text or segment budget (a model that repeats itself).
+    TooMuchText,
+    /// A request the protocol does not allow: Earful's own bug.
+    Misused,
+}
+
+impl std::fmt::Display for Plain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Plain::Stopped => "the speech engine stopped unexpectedly",
+            Plain::TookTooLong => "the speech engine took too long and was stopped",
+            Plain::TookTooLongToStart => "the speech engine took too long to start and was stopped",
+            Plain::TookTooLongToLoad => {
+                "the speech engine took too long to load the model and was stopped"
+            }
+            Plain::TookTooLongToStop => "the speech engine took too long to stop",
+            Plain::KeepsStopping => "the speech engine keeps stopping; try again shortly",
+            Plain::CouldNotStart => "the speech engine could not start",
+            Plain::CouldNotTranscribe => "the speech engine could not transcribe the recording",
+            Plain::TooMuchText => "the speech engine produced too much text and was stopped",
+            Plain::Misused => "Earful could not use the speech engine",
+        })
+    }
+}
 
 /// Turns audio into text. Implementations are shared between sessions and keep their model warm.
 pub trait Transcriber: Send + Sync {
@@ -462,5 +521,80 @@ mod tests {
         // Another length, so the identity differs without waiting for the clock to move on.
         std::fs::write(&path, b"lmggBBBBBB").unwrap();
         assert!(!opened.unchanged());
+    }
+
+    #[test]
+    fn a_failure_tells_the_person_one_plain_sentence_and_the_log_the_whole_chain() {
+        // The owner's decision for the release (#243 follow-up): the outcome's detail is one plain sentence; what
+        // led to it stays in Earful's log, which prints the error itself.
+        let crash = TranscribeError::Engine(
+            Plain::Stopped,
+            "the speech engine stopped: the channel closed".into(),
+        );
+        assert_eq!(crash.detail(), "the speech engine stopped unexpectedly");
+        assert_eq!(
+            crash.to_string(),
+            "transcription failed: the speech engine stopped: the channel closed"
+        );
+        for (plain, said) in [
+            (Plain::Stopped, "the speech engine stopped unexpectedly"),
+            (
+                Plain::TookTooLong,
+                "the speech engine took too long and was stopped",
+            ),
+            (
+                Plain::TookTooLongToStart,
+                "the speech engine took too long to start and was stopped",
+            ),
+            (
+                Plain::TookTooLongToLoad,
+                "the speech engine took too long to load the model and was stopped",
+            ),
+            (
+                Plain::TookTooLongToStop,
+                "the speech engine took too long to stop",
+            ),
+            (
+                Plain::KeepsStopping,
+                "the speech engine keeps stopping; try again shortly",
+            ),
+            (Plain::CouldNotStart, "the speech engine could not start"),
+            (
+                Plain::CouldNotTranscribe,
+                "the speech engine could not transcribe the recording",
+            ),
+            (
+                Plain::TooMuchText,
+                "the speech engine produced too much text and was stopped",
+            ),
+            (Plain::Misused, "Earful could not use the speech engine"),
+        ] {
+            assert_eq!(TranscribeError::Engine(plain, "why".into()).detail(), said);
+        }
+        let install = TranscribeError::Install("/x/earful-transcribe cannot start (denied)".into());
+        assert_eq!(
+            install.detail(),
+            "Earful's install is broken; reinstall Earful"
+        );
+        assert!(install.to_string().contains("/x/earful-transcribe"));
+        let unavailable =
+            TranscribeError::Unavailable("refusing to run: seccomp is missing".into());
+        assert_eq!(
+            unavailable.detail(),
+            "Earful's speech engine cannot run on this system; Earful's log says what it lacks"
+        );
+        assert!(unavailable.to_string().contains("seccomp"));
+        // A load error is already said in plain words; the path is the log's.
+        let load = TranscribeError::Load {
+            model: PathBuf::from("/m/ggml-base.bin"),
+            message: "the model file changed while it was loaded; try again".into(),
+        };
+        assert_eq!(
+            load.detail(),
+            "the model file changed while it was loaded; try again"
+        );
+        assert!(load.to_string().contains("/m/ggml-base.bin"));
+        let language = TranscribeError::Inference("unknown language \"xx\"".into());
+        assert_eq!(language.detail(), "unknown language \"xx\"");
     }
 }

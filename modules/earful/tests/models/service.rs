@@ -241,7 +241,11 @@ fn a_model_that_fails_to_load_is_a_model_error() {
     let real = rt().block_on(compare(script, corrupt, |_| Then::Finish(AFTER_SPEECH)));
     assert_eq!(real.outcome["code"], "error_model");
     let detail = real.outcome["detail"].as_str().unwrap_or_default();
-    assert!(detail.contains("cannot load model"), "{detail}");
+    // Earful's own sentence; the model's path is the log's (#243 follow-up).
+    assert_eq!(
+        detail,
+        "the file is not in a model format Earful loads; reinstall the model with `earful models install`"
+    );
 }
 
 #[test]

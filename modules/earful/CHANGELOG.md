@@ -7,7 +7,7 @@ One `## <version>` section per release, exactly the version (no date). The secti
 ### Changes since 0.1.2
 
 - Dictation keeps working after the speech engine crashes or hangs: you lose only that one dictation, which ends as
-  "Couldn't transcribe", and the next one starts fresh. The engine now runs as a separate helper program.
+  "Couldn't transcribe" with what happened, and the next one starts fresh. The engine now runs as a separate helper program.
 - Your recordings and files are better protected: that helper cannot go online, run other programs or change your
   files, and on most systems it can read only your speech models. On a system without the needed kernel feature
   (Landlock), it uses only the processor and its log says so.
@@ -17,6 +17,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
   restarts, so one bad file cannot break every dictation.
 - A broken install is reported as one: Earful asks you to reinstall it, and the herdr-voice mod refuses to install
   a broken download, instead of failing later.
+- When a dictation fails, Earful says what happened in one plain sentence and what you can do, such as "The speech
+  engine stopped unexpectedly." or "Earful's install is broken; run Voice: setup to reinstall it." The technical
+  details go to its log.
 - No other program of yours can read Earful's memory, such as your dictated text or its access token.
 - You can see why something failed: Earful keeps a small log at `~/.local/state/earful/earful.log`, without anything
   you said. Before, its messages were lost when the herdr-voice mod started it. When you uninstall herdr-voice
@@ -38,6 +41,8 @@ One `## <version>` section per release, exactly the version (no date). The secti
   ends with `error_internal`.
 - The log is `$XDG_STATE_HOME/earful/earful.log` (0600, moved to `earful.log.1` past 1 MiB), each line with the UTC
   time in front; `earful version --json` names it as `log`.
+- A dictation's `detail` is one plain sentence that names a step in the herdr-voice mod; the chain of errors behind
+  it goes to the log, with the dictation's id.
 - The service is not dumpable, so other processes of the same user cannot open its `/proc/<pid>/mem` or `environ`.
 
 ## 0.1.2
