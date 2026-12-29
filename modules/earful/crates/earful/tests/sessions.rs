@@ -388,11 +388,19 @@ fn silence_and_model_errors_keep_nothing() {
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
         let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "error_model");
-        // The engine's own words are the log's: the person reads one plain sentence (#243 follow-up).
+        // The person reads one plain sentence (#243 follow-up).
         assert_eq!(
             outcome["detail"],
             "the speech engine could not transcribe the recording"
         );
+        // The log file says which dictation failed and how, in Earful's own words; the worker's message is not
+        // Earful's, and a worker holds the transcript, so it stays out of the file (add-service-log design 2).
+        let log = env.log_text();
+        assert!(
+            log.contains(&format!("earful: dictation {id} failed: transcription failed: the speech engine said the job failed")),
+            "{log}"
+        );
+        assert!(!log.contains("model crashed"), "the worker's words in the log: {log}");
         assert_eq!(ok(&mut ws, "result.last", json!({})).await, Value::Null);
         assert_eq!(
             error_code(&mut ws, "result.copy", json!({})).await,
@@ -1742,6 +1750,12 @@ fn a_dictation_runs_in_the_worker_and_a_crash_there_ends_only_that_one() {
         let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "error_model", "{outcome}");
         assert_eq!(outcome["detail"], "the speech engine stopped unexpectedly");
+        // What led to it is in the log file, with the dictation's id.
+        let log = env.log_text();
+        assert!(
+            log.contains(&format!("earful: dictation {id} failed: transcription failed: the speech engine stopped: the channel closed")),
+            "{log}"
+        );
         fs::write(env.root.join("crashed-once"), "").unwrap();
         let id = start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
