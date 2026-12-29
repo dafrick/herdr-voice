@@ -5,6 +5,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use sha2::Digest;
+
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -181,8 +183,38 @@ fn other_commands_never_hand_over() {
             ("earful-v3", "echo \"v3 $*\""),
         ],
     );
-    let out = run(&root, &["version", "--json"]);
+    with_worker(&root);
+    let out = run_env(
+        &root,
+        &["version", "--json"],
+        &[("XDG_DATA_HOME", &root.join("data").to_string_lossy())],
+    );
     assert!(out.contains("\"protocol\""), "{out}");
+}
+
+/// Adds the test-mode worker (`just earful-test` builds it into `target/test-worker/`) to the release at `root`, with
+/// its hash list, since `version` runs it (isolate-speech-engine design 5, 13).
+fn with_worker(root: &Path) {
+    let worker = root.join("libexec").join("earful-transcribe");
+    let built =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-worker/earful-transcribe");
+    assert!(
+        Command::new("cp")
+            .arg(built)
+            .arg(&worker)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let hash: String = sha2::Sha256::digest(fs::read(&worker).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    fs::write(
+        root.join("libexec").join("earful-transcribe.sha256"),
+        format!("{hash}  earful-transcribe\n"),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -237,9 +269,12 @@ fn earful_variant_forces_a_build() {
 
 #[test]
 fn only_probe_vulkan_1_is_a_probe() {
-    let out = Command::new(BIN)
+    let root = release("probe-0", &[]);
+    with_worker(&root);
+    let out = Command::new(root.join("earful"))
         .args(["version", "--json"])
         .env("EARFUL_PROBE_VULKAN", "0")
+        .env("XDG_DATA_HOME", root.join("data"))
         .output()
         .unwrap();
     assert!(out.status.success());

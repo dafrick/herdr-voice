@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath, treeArgs, workerPath, workerHashesPath, workerHashList, parseWorkerHashes, workerHashProblems, reportProblems, vulkanRefusalProblems, workerReportArgs,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath, treeArgs, workerPath, workerHashesPath, workerHashList, parseWorkerHashes, workerHashProblems, reportProblems, vulkanRefusalProblems, versionWorkerProblems, workerReportArgs,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, installerTemplateProblems, modVersion, parseSums, renderInstaller } from "./lib/release.ts";
@@ -57,6 +57,20 @@ test("the unpacked worker builds must be exactly the ones listed, each with its 
   assert.match(workerHashProblems(listed, new Map([["earful-transcribe", a]])).join(), /earful-transcribe-vulkan is listed but missing/);
   assert.match(workerHashProblems(listed, new Map([["earful-transcribe", a], ["earful-transcribe-vulkan", "c".repeat(64)]])).join(), /earful-transcribe-vulkan does not match/);
   assert.match(workerHashProblems(new Map([["earful-transcribe", a]]), new Map([["earful-transcribe", a], ["earful-transcribe-v3", a]])).join(), /earful-transcribe-v3 is not listed/);
+});
+
+test("earful version --json must report its worker pinned; through the loader it finds none, as expected", () => {
+  const ok = (pinned: boolean, v = "0.2.0") => JSON.stringify({ version: "0.2.0", worker: { pinned, builds: { cpu: { version: v } } } });
+  assert.deepEqual(versionWorkerProblems(0, ok(true), "0.2.0", true), []);
+  assert.match(versionWorkerProblems(0, ok(false), "0.2.0", true).join(), /not pinned/);
+  assert.match(versionWorkerProblems(0, ok(true, "0.1.9"), "0.2.0", true).join(), /reports version 0\.1\.9, not 0\.2\.0/);
+  const broken = (message: string) => JSON.stringify({ version: "0.2.0", error: { code: "broken_install", message } });
+  assert.match(versionWorkerProblems(1, broken("Earful's install is broken: x is not the build"), "0.2.0", true).join(), /exits 1: Earful's install is broken/);
+  // Run through the loader, /proc/self/exe is the loader, beside which there is no worker.
+  const missing = broken("Earful's install is broken: earful-transcribe is missing (looked for /nix/store/x/libexec/earful-transcribe)");
+  assert.deepEqual(versionWorkerProblems(1, missing, "0.2.0", false), []);
+  assert.match(versionWorkerProblems(0, ok(true), "0.2.0", false).join(), /through the loader/);
+  assert.match(versionWorkerProblems(1, broken("Earful's install is broken: x is not the build"), "0.2.0", false).join(), /not the build/);
 });
 
 test("without a GPU the Vulkan worker must refuse as the Vulkan build does, so a CPU build under its name is caught", () => {

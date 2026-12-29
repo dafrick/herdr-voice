@@ -207,6 +207,7 @@ pub fn main() -> ExitCode {
                 message,
                 hint: "Run `earful --help` for the commands and flags.".into(),
                 exit: 2,
+                data: None,
             };
             failure.print(Format::detect(json));
             return ExitCode::from(2);
@@ -338,7 +339,7 @@ fn start_failure(err: StartError) -> Failure {
 fn run(command: Option<Command>) -> Result<Output, Failure> {
     match command {
         None => home(),
-        Some(Command::Version) => Ok(version()),
+        Some(Command::Version) => version(),
         Some(Command::Status) => status(),
         Some(Command::Start {
             sink,
@@ -374,14 +375,39 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
     }
 }
 
-fn version() -> Output {
+fn version() -> Result<Output, Failure> {
     let version = crate::version::reported();
-    Output::new(
-        // cpu_features: what ggml was built for (add-repo-foundation design 5, the release smoke test).
-        json!({"version": version, "protocol": PROTOCOL_VERSION, "cpu_features": crate::variant::cpu_features()}),
+    // cpu_features: what ggml was built for (add-repo-foundation design 5, the release smoke test).
+    let own = json!({
+        "version": version,
+        "protocol": PROTOCOL_VERSION,
+        "cpu_features": crate::variant::cpu_features(),
+    });
+    let models = crate::worker::report::models_folder().ok_or_else(|| {
+        Failure::new(
+            "no_data_dir",
+            "Earful cannot find its models folder: neither XDG_DATA_HOME nor HOME is set to an absolute path",
+            "Set XDG_DATA_HOME or HOME to an absolute path; a desktop session sets them.",
+        )
+        .with_data(own.clone())
+    })?;
+    // worker: the engine worker builds and the sandbox each gets (isolate-speech-engine design 13); a broken install
+    // fails, so the mod's install check refuses it (design 10a).
+    let worker = crate::worker::report::for_version(&models).map_err(|why| {
+        Failure::new(
+            "broken_install",
+            format!("Earful's install is broken: {why}"),
+            "Reinstall Earful.",
+        )
+        .with_data(own.clone())
+    })?;
+    let mut data = own;
+    data["worker"] = worker;
+    Ok(Output::new(
+        data,
         format!("earful {version}\nprotocol {PROTOCOL_VERSION}"),
     )
-    .next(&["earful status"])
+    .next(&["earful status"]))
 }
 
 /// The running service's state, if one answers.

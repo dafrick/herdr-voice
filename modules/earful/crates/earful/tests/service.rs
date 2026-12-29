@@ -786,6 +786,10 @@ fn version_and_status_do_not_start_the_service() {
     assert_eq!(version["version"], reported_version());
     assert_eq!(version["protocol"], earful_proto::PROTOCOL_VERSION);
     assert!(version["cpu_features"].is_array(), "{version}");
+    // The worker's report-only mode (isolate-speech-engine design 13): its version and sandbox, no service.
+    let cpu = &version["worker"]["builds"]["cpu"];
+    assert_eq!(cpu["version"], env!("CARGO_PKG_VERSION"), "{version}");
+    assert!(cpu["sandbox"]["confined"].is_array(), "{version}");
     let (code, status) = env.run_json(&["status", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(status, json!({"running": false}));

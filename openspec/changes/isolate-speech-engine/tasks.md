@@ -256,6 +256,18 @@ push-blocking tests (`nightly-performance`).
   features from 4.3), which fails on a missing or mismatched worker; the mod's install check refuses such a release
   with a message that says to reinstall.
   Tests first, in Earful and in the mod's install tests
+  - Part 1 (with 5.1's pinning): `worker` in `earful version --json` (`worker::report`): `pinned`, `chosen_cpu` (the
+    CPU build `serve` would choose) and `builds`, each build by its `EARFUL_VARIANT` name with its file and its
+    `--report` (version, devices, sandbox; the Vulkan build that cannot start here `unavailable`, with why), the
+    models folder created first and the Vulkan build given a temporary shader cache folder, so a running service's
+    is not touched. A missing, changed or unlisted build, a missing list in the release layouts, or a build that
+    does not report this version and protocol fails with `broken_install` ("Earful's install is broken: …",
+    "Reinstall Earful."), the service's own `version`, `protocol` and `cpu_features` beside the error; the mod's
+    install check refuses it ("The downloaded Earful is broken, so nothing was installed. Run setup again to
+    reinstall it."). The release smoke test requires the worker pinned (through the dev shell's loader it finds
+    none, as expected); the journeys' tarball has the list. Tests in `tests/install.rs`, `worker::report`,
+    `release.test.ts` and `setup.test.ts`
+  - Left: `error_model` and `error_internal` for dictations, with the release `serve` (4.3's part 3)
 - [ ] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
   the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`
 - [x] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the
@@ -308,6 +320,9 @@ push-blocking tests (`nightly-performance`).
     before it serves, and runs each as the file it hashed (tests first, one per case: a missing list, a missing
     listed build, a changed one, one not listed, a link to a listed file, one replaced after it was hashed, the
     development layout unpinned), and `earful version --json` reports it (4.5)
+  - Pinning done in `worker::pin` (tests for each case above, the replaced file in `tests/worker_client.rs`):
+    `choice::builds` starts the opened files. Left for 4.3's part 3: release `serve` pins at start, before it
+    serves, and a broken install ends a dictation with `error_internal`
 - [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
   `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule
   already does; a test with the new layout)

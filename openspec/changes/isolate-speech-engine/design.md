@@ -585,16 +585,16 @@ build together by then could have replaced `earful`. At start, the service:
 - opens each worker build once, hashes what it opened and keeps it open. Every start of that build, for the
   service's life, runs the opened file (`/proc/self/fd/<n>`), so the file that runs is the one hashed, even if its
   path is changed later;
-- **follows links** (approved by the owner): a worker build that is a link is accepted when the file it leads to has
-  the listed hash, since that file is what was hashed and what runs;
+- **follows links** (shown to the owner, who raised no objection): a worker build that is a link is accepted when
+  the file it leads to has the listed hash, since that file is what was hashed and what runs;
 - treats as a broken install, for every build and with the file named (decision 10a): a `libexec` layout without
   the list or with one it cannot read, a listed build that is missing, a hash that differs, and a worker build in
   the folder that the list does not name. `earful version --json` reports it and exits with an error, so the mod's
   install check refuses such a release with a message to reinstall (task 4.5); a dictation ends with
   `error_internal`;
-- **runs the development and `cargo install` layout unpinned** (approved by the owner): the worker next to `earful`
-  has no list, so whatever `earful-transcribe` is there runs, and `earful version --json` says the worker is not
-  pinned. A folder that has a list is checked in every layout.
+- **runs the development and `cargo install` layout unpinned** (shown to the owner, who raised no objection): the
+  worker next to `earful` has no list, so whatever `earful-transcribe` is there runs, and `earful version --json`
+  says the worker is not pinned. A folder that has a list is checked in every layout.
 
 The message list (names illustrative; the code decides the spelling):
 
@@ -945,9 +945,12 @@ and, for the CPU build the service would choose, the sandbox it gets on this ker
 seccomp, and whether models outside the catalogue could load (decision 4). `version` does not start the service: it runs
 that CPU worker in a report-only mode (`--report`, after `--models`), which confines itself, prints its report (the
 `ready` it would send, as one line on stdout) and exits, in milliseconds, without loading a driver or a model. The
-report-only mode exits before it reads its stdin, so it can never serve a job. The other builds report their version and
-CPU features the same way, without confining themselves (and so also without reading stdin); the Vulkan build reports
-`unavailable` when it cannot start (no Vulkan loader). Whether the GPU worker runs confined on this machine is a `serve`
+report-only mode exits before it reads its stdin, so it can never serve a job. The other builds report the same way,
+each confined as it would be (the Vulkan build with a temporary shader cache folder, so a running service's is not
+touched); the Vulkan build reports `unavailable`, with why, when it cannot start (no Vulkan loader, no GPU). The shape:
+`worker: {pinned, chosen_cpu, builds: {cpu|v3|vulkan: {file, version, devices, sandbox} or {file, unavailable}}}`, by the
+names `EARFUL_VARIANT` uses; a broken install fails with `broken_install` and keeps `version`, `protocol` and
+`cpu_features` beside the error. Whether the GPU worker runs confined on this machine is a `serve`
 log line, since only starting the driver shows it. When no worker build is found, or one reports another version,
 `version --json` says so and exits with an error (decision 10a).
 

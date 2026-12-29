@@ -176,6 +176,7 @@ fn usage(message: String) -> Failure {
         message,
         hint: "Run `earful config set --help` for the keys and value formats.".into(),
         exit: 2,
+        data: None,
     }
 }
 

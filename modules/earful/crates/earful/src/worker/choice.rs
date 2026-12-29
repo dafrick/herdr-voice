@@ -11,6 +11,7 @@ use std::sync::Arc;
 use earful_proto::types::BackendChoice;
 
 use super::locate::Installed;
+use super::pin::Pinned;
 use super::transcriber::{Build, Builds};
 use super::vulkan::{Log, ShaderCache};
 use crate::variant::Variant;
@@ -108,27 +109,22 @@ impl Host for Machine<'_> {
     }
 }
 
-/// The builds `plan` names, from `installed`: the Vulkan one with its shader cache folder under `cache_home` for
+/// The builds `plan` names, from `installed` (opened, and checked against their hashes, [`super::pin`]): the Vulkan one with its shader cache folder under `cache_home` for
 /// Earful `version`, named to it in `--shader-cache` and in the environment of design 3, which takes the service's
 /// own variables from `service_env`. Without a cache home there is no Vulkan build to start, which the second value
 /// says.
 pub fn builds(
-    installed: &Installed,
+    installed: &Pinned,
     plan: &Plan,
     version: &str,
     cache_home: Option<&Path>,
     service_env: impl Fn(&str) -> Option<OsString>,
     log: Log,
 ) -> (Builds, Option<String>) {
-    let path = |variant| installed.path(variant).map(Path::to_path_buf);
-    let cpu = Build::new(
-        path(plan.cpu)
-            .or_else(|| path(Variant::Baseline))
-            .unwrap_or_default(),
-        vec![],
-    );
+    let build = |variant| installed.build(variant);
+    let cpu = Build::opened(build(plan.cpu).unwrap_or(installed.baseline()), vec![]);
     let mut note = None;
-    let gpu = plan.gpu.and_then(path).and_then(|binary| {
+    let gpu = plan.gpu.and_then(build).and_then(|opened| {
         let Some(home) = cache_home else {
             note = Some(
                 "neither XDG_CACHE_HOME nor HOME is set to an absolute path, so the GPU speech engine has no \
@@ -146,10 +142,10 @@ pub fn builds(
         };
         let folder = cache.folder();
         Some(Build {
-            binary,
             args: vec!["--shader-cache".into(), folder.clone().into()],
             env: super::vulkan::environment(service_env, &folder),
             cache: Some(cache),
+            ..Build::opened(opened, vec![])
         })
     });
     let builds = Builds {
@@ -169,15 +165,23 @@ mod tests {
     #[test]
     fn the_vulkan_build_gets_its_cache_folder_and_environment_and_the_cpu_build_none() {
         let dir = Scratch::new("earful-choice-builds");
+        std::fs::create_dir_all(dir.join("libexec")).unwrap();
+        let mut list = String::new();
         for name in [
-            "libexec/earful-transcribe",
-            "libexec/earful-transcribe-v3",
-            "libexec/earful-transcribe-vulkan",
+            "earful-transcribe",
+            "earful-transcribe-v3",
+            "earful-transcribe-vulkan",
         ] {
-            std::fs::create_dir_all(dir.join("libexec")).unwrap();
-            std::fs::write(dir.join(name), "").unwrap();
+            std::fs::write(dir.join("libexec").join(name), name).unwrap();
+            let sha: String = <sha2::Sha256 as sha2::Digest>::digest(name.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            list.push_str(&format!("{sha}  {name}\n"));
         }
-        let installed = super::super::installed(&dir.join("earful")).unwrap();
+        std::fs::write(dir.join("libexec").join(super::super::pin::LIST), list).unwrap();
+        let installed =
+            super::super::pin::pin(&super::super::installed(&dir.join("earful")).unwrap()).unwrap();
         let plan = Plan {
             gpu: Some(Variant::Vulkan),
             cpu: Variant::V3,
@@ -196,10 +200,24 @@ mod tests {
             Arc::new(|_: &str| {}),
         );
         assert_eq!(note, None);
-        assert_eq!(b.cpu.binary, dir.join("libexec/earful-transcribe-v3"));
+        assert_eq!(
+            b.cpu.installed(),
+            Some(dir.join("libexec/earful-transcribe-v3").as_path())
+        );
+        assert_eq!(
+            std::fs::read(&b.cpu.binary).unwrap(),
+            b"earful-transcribe-v3"
+        );
         assert!(b.cpu.args.is_empty() && b.cpu.env.is_empty() && b.cpu.cache.is_none());
         let gpu = b.gpu.unwrap();
-        assert_eq!(gpu.binary, dir.join("libexec/earful-transcribe-vulkan"));
+        assert_eq!(
+            gpu.installed(),
+            Some(dir.join("libexec/earful-transcribe-vulkan").as_path())
+        );
+        assert_eq!(
+            std::fs::read(&gpu.binary).unwrap(),
+            b"earful-transcribe-vulkan"
+        );
         let folder = Path::new("/c/earful/shader-cache/1.0.0");
         assert_eq!(gpu.args, [OsString::from("--shader-cache"), folder.into()]);
         let value = |name: &str| {

@@ -156,6 +156,10 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
       } catch {
         v = {};
       }
+      // A worker build missing, changed, unlisted or of another version (isolate-speech-engine design 5, 10a).
+      if (v?.error?.code === "broken_install") {
+        throw new InstallError("check", "The downloaded Earful is broken, so nothing was installed. Run setup again to reinstall it.", `${v.error.message ?? ""}`);
+      }
       return r?.code === 0 && v.version === lock.version && protocolFit(v.protocol, lock.protocol) === "ok";
     };
     if (!(await fits(staging))) throw new InstallError("check", "The installed Earful is not the expected release");

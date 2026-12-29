@@ -61,6 +61,9 @@ pub struct Build {
     pub env: Vec<(OsString, OsString)>,
     /// The Vulkan build's shader cache folder (design 8), prepared before each start.
     pub cache: Option<super::vulkan::ShaderCache>,
+    /// The installed build it runs, opened once and kept open: `binary` is then that open file (design 5,
+    /// "Pinned builds").
+    pub opened: Option<super::pin::Opened>,
 }
 
 impl Build {
@@ -71,7 +74,21 @@ impl Build {
             args,
             env: vec![],
             cache: None,
+            opened: None,
         }
+    }
+
+    /// The installed build `opened`, run as the open file that was hashed, with `args`: a CPU build.
+    pub fn opened(opened: &super::pin::Opened, args: Vec<OsString>) -> Build {
+        Build {
+            opened: Some(opened.clone()),
+            ..Build::new(opened.exec_path(), args)
+        }
+    }
+
+    /// Where the installed build it runs was found, if it runs one.
+    pub fn installed(&self) -> Option<&std::path::Path> {
+        self.opened.as_ref().map(super::pin::Opened::path)
     }
 }
 

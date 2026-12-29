@@ -256,7 +256,9 @@ export class Earful {
    */
   async serveRelease({ badChecksum = false, tarball: withTarball = true, hold = [] }: { badChecksum?: boolean; tarball?: boolean; hold?: string[] } = {}): Promise<Release> {
     const bin = join(earfulBinDir(), "earful");
-    const v = JSON.parse(spawnSync(bin, ["version", "--json"], { encoding: "utf8" }).stdout) as { version: string; protocol: string };
+    // `version` runs the worker's report, which needs a models folder: this journey's own, never the real one.
+    const env = { ...process.env, XDG_DATA_HOME: join(this.dir, "version-data") };
+    const v = JSON.parse(spawnSync(bin, ["version", "--json"], { encoding: "utf8", env }).stdout) as { version: string; protocol: string };
     const files = new Map<string, Buffer>();
     if (withTarball) {
       const stage = join(this.dir, "release");
@@ -268,6 +270,9 @@ export class Earful {
       mkdirSync(join(stage, top, "libexec"));
       copyFileSync(join(earfulBinDir(), "earful-transcribe"), join(stage, top, "libexec", "earful-transcribe"));
       chmodSync(join(stage, top, "libexec", "earful-transcribe"), 0o755);
+      // Its hash, which the release layout requires (isolate-speech-engine design 5, "Pinned builds").
+      const hash = createHash("sha256").update(readFileSync(join(stage, top, "libexec", "earful-transcribe"))).digest("hex");
+      writeFileSync(join(stage, top, "libexec", "earful-transcribe.sha256"), `${hash}  earful-transcribe\n`);
       const tarball = join(this.dir, "earful.tar.gz");
       const tar = spawnSync("tar", ["-czf", tarball, "-C", stage, top], { encoding: "utf8" });
       if (tar.status !== 0) throw new Error(`tar: ${tar.stderr}`);
