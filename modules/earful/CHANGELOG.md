@@ -91,9 +91,9 @@ engine build against `libexec/earful-transcribe.sha256` before it runs it, and r
 ### Platforms
 
 - Linux x86_64 and aarch64, glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA (`libasound.so.2`).
-- The speech engine's lock-down needs seccomp, which every such system has. Where the kernel also has Landlock on,
-  it limits what the engine can read and lets Earful use the GPU; without it Earful runs on the CPU, protects your
-  files less, and says so in its log.
+- The speech engine's lock-down needs seccomp, which every mainstream Linux distribution has; without it Earful
+  won't run, and setup says so. Where the kernel also has Landlock on, it limits what the engine can read and lets
+  Earful use the GPU; without it Earful runs on the CPU, protects your files less, and says so in its log.
 - Vulkan is used when a GPU supports it. Otherwise Earful runs on the CPU. For a GPU slower than the CPU,
   `earful config set backend=cpu` runs Earful on the CPU from its next start. `large-v3-turbo` runs on the CPU
   whatever the setting.
@@ -106,9 +106,9 @@ once the owner has approved them). New in this release are the crates that lock 
 0.4.8 and seccompiler 0.5.0, with landlock's enumflags2 and enumflags2_derive 0.7.12. Their AI-agent audits and the
 deep-audit report
 [`supply-chain/reviews/sandbox.md`](https://github.com/dafrick/herdr-voice/blob/earful-v0.2.0/modules/earful/supply-chain/reviews/sandbox.md)
-were approved by the owner on 2026-12-27. The exemptions are unchanged
-since 0.1.0: 17 crates (18 exemptions; `jni-sys` has two versions) stay exempt, most of them for Windows, macOS,
-Android, WebAssembly, UEFI or Redox; no release target builds any of them. They are listed in
+were approved by the owner on 2026-12-27. The exemptions are unchanged since 0.1.0: 17 crates (18 exemptions;
+`jni-sys` has two versions) stay exempt, most of them for Windows, macOS, Android, WebAssembly, UEFI or Redox; no
+release target builds any of them. They are listed in
 [`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.2.0/modules/earful/supply-chain/config.toml).
 
 ## 0.1.2
