@@ -23,8 +23,8 @@ test-mode = ["dep:earful-script", "rustix/net"]
 vulkan = ["transcribe-cpp/vulkan"]
 
 [dependencies]
-earful-engine-ipc = { version = "0.1.2", path = "../earful-engine-ipc" }
-earful-script = { version = "0.1.2", path = "../earful-script", optional = true }
+earful-engine-ipc = { version = "0.2.0", path = "../earful-engine-ipc" }
+earful-script = { version = "0.2.0", path = "../earful-script", optional = true }
 # The speech engine (ADR 0022): transcribe.cpp, audited at 0.6.0 (supply-chain/reviews/speech.md), so pinned exactly,
 # as in the service until it drops it (task 4.4). Default features off: the default `metal` is for macOS.
 transcribe-cpp = { version = "=0.6.0", default-features = false }
