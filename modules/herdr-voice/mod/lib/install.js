@@ -37,6 +37,14 @@ export class InstallError extends Error {
 const UNAVAILABLE = "Earful's speech engine cannot run on this system: ";
 
 /**
+ * Whether `earful version --json`'s message says the system would not run the engine: a noexec folder, or a file
+ * that lost its execute permission, which a reinstall fixes.
+ */
+function lostExecute(message) {
+  return typeof message === "string" && /noexec/.test(message);
+}
+
+/**
  * What this system lacks for Earful's speech engine, in one plain line, from `earful version --json`'s message for
  * `worker_unavailable` or `no_proc` (the worker's refusal, a signal, a mount): the known cases in plain words, and
  * any other in Earful's own words, without their lead; null when there is none.
@@ -45,10 +53,15 @@ export function whatIsMissing(message) {
   const line = typeof message === "string" ? message.replace(/\s+/g, " ").trim() : "";
   if (!line) return null;
   if (/SIGILL|instruction this CPU/.test(line)) return "This computer's processor lacks instructions Earful's speech engine was built for.";
-  if (/noexec/.test(line)) return "This system won't run programs from Earful's folder: it may be on a noexec mount.";
+  // Earful cannot tell a noexec folder from a file that lost its execute permission, so both are said.
+  if (lostExecute(line)) return "This system won't run Earful's speech engine: its folder may be on a noexec mount, or the file has lost its execute permission.";
   if (/\/proc is not mounted/.test(line)) return "/proc is not mounted, so Earful can't check its speech engine.";
-  if (/seccomp|system call filter/i.test(line)) return "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.";
-  if (/landlock/i.test(line)) return "The kernel has no Landlock, which Earful needs to keep its speech engine in a sandbox.";
+  // No seccomp at all (the worker's own refusal, or no such system call), or one that refused the filter.
+  if (/refusing to run: no seccomp|system call filter: .*(os error 38|Function not implemented)/.test(line)) {
+    return "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.";
+  }
+  if (/cannot install its system call filter/.test(line)) return "The kernel refused the system call filter Earful uses to keep its speech engine in a sandbox.";
+  if (/cannot apply Landlock/.test(line)) return "The kernel's Landlock refused a rule Earful needs to protect your files.";
   const own = line.startsWith(UNAVAILABLE) ? line.slice(UNAVAILABLE.length) : line;
   const sentence = own[0].toUpperCase() + own.slice(1);
   return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
@@ -183,7 +196,9 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
       }
       // The listed engine refuses to run here (seccomp, Landlock, the CPU), or /proc is missing: not the download.
       if (v?.error?.code === "worker_unavailable" || v?.error?.code === "no_proc") {
-        const e = new InstallError("check", "Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help.", `${v.error.message ?? ""}`);
+        // A file that lost its execute permission is one reinstalling fixes: no "won't help" then (#254 review).
+        const advice = lostExecute(v.error.message) ? "" : " Reinstalling won't help.";
+        const e = new InstallError("check", `Earful's speech engine can't run on this system, so nothing was installed.${advice}`, `${v.error.message ?? ""}`);
         // What is missing, which setup shows under the message (#254 review).
         e.missing = whatIsMissing(e.detail);
         throw e;

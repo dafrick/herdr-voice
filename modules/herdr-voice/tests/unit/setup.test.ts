@@ -250,21 +250,46 @@ test("install: a speech engine that cannot run on this system is refused without
 
 test("install: what this system lacks for the speech engine, in one plain line (#254 review)", () => {
   const unavailable = (why: string) => `Earful's speech engine cannot run on this system: ${why}`;
-  const seccomp = "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.";
-  for (const why of ["/d/libexec/earful-transcribe: it exits 1: refusing to run: no seccomp", "/d/x: it exits 1: refusing to run: it cannot install its system call filter: Invalid argument (os error 22)"]) {
-    assert.equal(whatIsMissing(unavailable(why)), seccomp, why);
+  // No seccomp at all: the worker's own refusal, or the kernel without the system call (ENOSYS).
+  const none = "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.";
+  for (const why of [
+    "/d/libexec/earful-transcribe: it exits 1: refusing to run: no seccomp",
+    "/d/x: it exits 1: refusing to run: it cannot install its system call filter: Function not implemented (os error 38)",
+  ]) {
+    assert.equal(whatIsMissing(unavailable(why)), none, why);
   }
-  assert.equal(whatIsMissing(unavailable("/d/x: it exits 1: refusing to run: it cannot apply Landlock: not supported")), "The kernel has no Landlock, which Earful needs to keep its speech engine in a sandbox.");
+  // Seccomp there, but the filter refused (EINVAL and the like).
+  assert.equal(
+    whatIsMissing(unavailable("/d/x: it exits 1: refusing to run: it cannot install its system call filter: Invalid argument (os error 22)")),
+    "The kernel refused the system call filter Earful uses to keep its speech engine in a sandbox.",
+  );
+  // Landlock there, but a rule refused.
+  assert.equal(
+    whatIsMissing(unavailable("/d/x: it exits 1: refusing to run: it cannot apply Landlock: not supported")),
+    "The kernel's Landlock refused a rule Earful needs to protect your files.",
+  );
   assert.equal(whatIsMissing(unavailable("/d/x: it ends by SIGILL, an instruction this CPU does not have")), "This computer's processor lacks instructions Earful's speech engine was built for.");
+  // Either a noexec folder or a file that lost its execute permission: Earful cannot tell them apart, so both.
   assert.equal(
     whatIsMissing(unavailable("this system will not run /d/x (Permission denied (os error 13)): its folder may be on a noexec mount, or the file has lost its execute permission")),
-    "This system won't run programs from Earful's folder: it may be on a noexec mount.",
+    "This system won't run Earful's speech engine: its folder may be on a noexec mount, or the file has lost its execute permission.",
   );
   assert.equal(whatIsMissing("/proc is not mounted, so Earful cannot check its speech engine builds"), "/proc is not mounted, so Earful can't check its speech engine.");
   // Another reason: Earful's own words, without the lead, on one line.
   assert.equal(whatIsMissing(unavailable("cannot create the models folder /m (Read-only file system)\nsecond")), "Cannot create the models folder /m (Read-only file system) second.");
   assert.equal(whatIsMissing(""), null);
   assert.equal(whatIsMissing(undefined), null);
+});
+
+test("install: a file that may have lost its execute permission is not told that reinstalling won't help", async () => {
+  const message = "Earful's speech engine cannot run on this system: this system will not run /d/x (Permission denied (os error 13)): its folder may be on a noexec mount, or the file has lost its execute permission";
+  const out = { version: "0.2.0", error: { code: "worker_unavailable", message } };
+  const { exec } = machine((cmd) => (cmd.endsWith("/earful") ? { code: 1, stdout: JSON.stringify(out) } : undefined));
+  await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => {
+    assert.equal(e.message, "Earful's speech engine can't run on this system, so nothing was installed.");
+    assert.equal(e.missing, whatIsMissing(message));
+    return true;
+  });
 });
 
 test("install: the same release installed by another run at once is used, not replaced", async () => {
