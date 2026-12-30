@@ -20,7 +20,7 @@ test-mode = ["dep:hound", "dep:earful-script"]
 
 [dependencies]
 # The protocol with the speech engine worker (isolate-speech-engine design 5; ADR 0024): a workspace crate.
-earful-engine-ipc = { version = "0.1.2", path = "../earful-engine-ipc" }
+earful-engine-ipc = { version = "0.2.0", path = "../earful-engine-ipc" }
 # Pinned: the X11 reconnect in sink/clipboard.rs relies on arboard 3.7.0's private owner count (harden-dependency-use
 # design 8); a bump must re-check it. Remove the workaround (`reset_arboard`) once arboard resets a dead X11 instance
 # itself: the upstream issue "X11: a synthetic DestroyNotify or a lost X connection makes the clipboard unusable for
@@ -28,8 +28,8 @@ earful-engine-ipc = { version = "0.1.2", path = "../earful-engine-ipc" }
 arboard = { version = "=3.7.0", default-features = false, features = ["wayland-data-control"] }
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "=0.18.2"
-earful-proto = { version = "0.1.2", path = "../earful-proto" }
-earful-script = { version = "0.1.2", path = "../earful-script", optional = true }
+earful-proto = { version = "0.2.0", path = "../earful-proto" }
+earful-script = { version = "0.2.0", path = "../earful-script", optional = true }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.4"
 hound = { version = "=3.5.1", optional = true }
@@ -80,8 +80,8 @@ path = "../../tests/perf/main.rs"
 [dev-dependencies]
 # The engine worker's crate in the tests: its voice activity model and engine on the noise recordings (the model tests)
 # and its Vulkan environment list. The service itself links no engine (isolate-speech-engine task 4.4).
-earful-script = { version = "0.1.2", path = "../earful-script" }
-earful-transcribe = { version = "0.1.2", path = "../earful-transcribe" }
+earful-script = { version = "0.2.0", path = "../earful-script" }
+earful-transcribe = { version = "0.2.0", path = "../earful-transcribe" }
 hound = "=3.5.1"
 # A paused clock for tests whose every wait is on tokio time (nightly-performance design 3).
 tokio = { version = "1.54.2", features = ["test-util"] }

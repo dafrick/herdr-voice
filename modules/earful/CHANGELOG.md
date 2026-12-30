@@ -2,7 +2,28 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
-## Unreleased
+## 0.2.0
+
+Earful 0.2.0 runs its speech engine as a separate, locked-down helper program: a crash costs only that one
+dictation, your files and recordings are better protected, and Earful keeps a small log that says why something
+failed.
+
+### What Earful is
+
+Earful is a local dictation service. It records from your microphone, turns speech into text on your machine with
+Whisper, run by the transcribe.cpp engine in a locked-down helper program, and hands the text to the app that asked
+for it. Models are downloaded once and checked against a SHA-256 built into Earful. It has no window of its own:
+other tools talk to it over a local WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-app is
+its first user; this release was tested with it in herdr-app 0.1.21.
+
+### What this release contains
+
+- Everything in 0.1.2, with the changes below.
+- The WebSocket protocol 1.5.0, with its schema (`earful.openrpc.json`, attached to this release). Clients of 1.0 to
+  1.4 still work.
+- One tarball per architecture: one `earful` and, in its `libexec/` folder, the speech engine builds (for any CPU,
+  x86-64-v3 on x86_64, and Vulkan), with the list of their checksums. Earful picks one for your CPU and GPU, and
+  runs a build only if it matches that list.
 
 ### Changes since 0.1.2
 
@@ -45,6 +66,50 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - A dictation's `detail` is one plain sentence, naming a step in the herdr-voice mod where there is one; the chain
   of errors behind it goes to the log, with the dictation's id.
 - The service is not dumpable, so other processes of the same user cannot open its `/proc/<pid>/mem` or `environ`.
+
+### Install
+
+[Earful's README](https://github.com/dafrick/herdr-voice/blob/earful-v0.2.0/modules/earful/README.md#install) has the
+steps. On NixOS the tarball does not run, as it cannot find `libasound.so.2`; install Earful with Nix there (it builds
+from source in a few minutes). Keep the tarball's folder together: `earful` needs the `libexec/` folder next to it.
+
+### Verify your download
+
+Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` (gh 2.49 or newer) prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice \
+  --signer-workflow dafrick/herdr-voice/.github/workflows/earful-release.yml \
+  --source-ref refs/tags/earful-v0.2.0 && echo verified
+```
+
+Both cover everything in the tarball, the speech engine builds in `libexec/` included. Earful also checks each
+engine build against `libexec/earful-transcribe.sha256` before it runs it, and refuses one that does not match.
+
+### Platforms
+
+- Linux x86_64 and aarch64, glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA (`libasound.so.2`).
+- The speech engine's lock-down needs seccomp, which every such system has. Where the kernel also has Landlock on,
+  it limits what the engine can read and lets Earful use the GPU; without it Earful runs on the CPU, protects your
+  files less, and says so in its log.
+- Vulkan is used when a GPU supports it. Otherwise Earful runs on the CPU. For a GPU slower than the CPU,
+  `earful config set backend=cpu` runs Earful on the CPU from its next start. `large-v3-turbo` runs on the CPU
+  whatever the setting.
+- macOS and Windows are not supported yet.
+
+### Supply-chain audits
+
+Every dependency is covered by cargo-vet, and no audit awaits human review (audits written by AI agents count only
+once the owner has approved them). New in this release are the crates that lock the speech engine down: landlock
+0.4.8 and seccompiler 0.5.0, with landlock's enumflags2 and enumflags2_derive 0.7.12. Their AI-agent audits and the
+deep-audit report
+[`supply-chain/reviews/sandbox.md`](https://github.com/dafrick/herdr-voice/blob/earful-v0.2.0/modules/earful/supply-chain/reviews/sandbox.md)
+were approved by the owner on 2026-12-27. The exemptions are unchanged
+since 0.1.0: 17 crates (18 exemptions; `jni-sys` has two versions) stay exempt, most of them for Windows, macOS,
+Android, WebAssembly, UEFI or Redox; no release target builds any of them. They are listed in
+[`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.2.0/modules/earful/supply-chain/config.toml).
 
 ## 0.1.2
 
