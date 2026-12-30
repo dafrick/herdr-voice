@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { EarfulUpdate, InstallError, archiveProblem, earfulStep, installEarful, lockVersion, parseLock, platformKey, updateEarful, updateOffer } from "../../mod/lib/install.js";
+import { EarfulUpdate, InstallError, archiveProblem, earfulStep, installEarful, lockVersion, parseLock, platformKey, updateEarful, updateOffer, whatIsMissing } from "../../mod/lib/install.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { JOURNEY, testRelease } from "../../mod/lib/journey.js";
 // @ts-expect-error -- the journeys' copy of it, plain JavaScript without types
@@ -237,13 +237,34 @@ test("install: a speech engine that cannot run on this system is refused without
     const { exec, calls } = machine((cmd) => (cmd.endsWith("/earful") ? { code: 1, stdout: JSON.stringify(out) } : undefined));
     await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => {
       assert.equal(e.kind, "check");
-      assert.equal(e.message, "Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help: the details say what is missing.");
+      assert.equal(e.message, "Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help.");
       assert.equal(e.detail, message);
+      // What is missing, in plain words, for setup to show under the message (#254 review).
+      assert.equal(e.missing, whatIsMissing(message));
       assert.doesNotMatch(e.message, /setup again/);
       return true;
     });
     assert.ok(!calls.some((c) => c[0] === "ln"));
   }
+});
+
+test("install: what this system lacks for the speech engine, in one plain line (#254 review)", () => {
+  const unavailable = (why: string) => `Earful's speech engine cannot run on this system: ${why}`;
+  const seccomp = "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.";
+  for (const why of ["/d/libexec/earful-transcribe: it exits 1: refusing to run: no seccomp", "/d/x: it exits 1: refusing to run: it cannot install its system call filter: Invalid argument (os error 22)"]) {
+    assert.equal(whatIsMissing(unavailable(why)), seccomp, why);
+  }
+  assert.equal(whatIsMissing(unavailable("/d/x: it exits 1: refusing to run: it cannot apply Landlock: not supported")), "The kernel has no Landlock, which Earful needs to keep its speech engine in a sandbox.");
+  assert.equal(whatIsMissing(unavailable("/d/x: it ends by SIGILL, an instruction this CPU does not have")), "This computer's processor lacks instructions Earful's speech engine was built for.");
+  assert.equal(
+    whatIsMissing(unavailable("this system will not run /d/x (Permission denied (os error 13)): its folder may be on a noexec mount, or the file has lost its execute permission")),
+    "This system won't run programs from Earful's folder: it may be on a noexec mount.",
+  );
+  assert.equal(whatIsMissing("/proc is not mounted, so Earful cannot check its speech engine builds"), "/proc is not mounted, so Earful can't check its speech engine.");
+  // Another reason: Earful's own words, without the lead, on one line.
+  assert.equal(whatIsMissing(unavailable("cannot create the models folder /m (Read-only file system)\nsecond")), "Cannot create the models folder /m (Read-only file system) second.");
+  assert.equal(whatIsMissing(""), null);
+  assert.equal(whatIsMissing(undefined), null);
 });
 
 test("install: the same release installed by another run at once is used, not replaced", async () => {
@@ -327,6 +348,15 @@ test("update: a failed install leaves the running service alone; a first install
   const old = machine((cmd, args) => (args[0] === "service" ? { stdout: JSON.stringify({ running: false }) } : undefined));
   await updateEarful({ exec: old.exec, lock, dataHome: "/d", found: { ok: false, need: "update", found: { bin: "earful", fit: "too_old" } } });
   assert.deepEqual(old.calls.find(isStop), ["earful", "service", "stop", "--json"]);
+});
+
+test("update: a failed install check keeps what is missing for setup to show", async () => {
+  const out = { version: "0.2.0", error: { code: "worker_unavailable", message: "Earful's speech engine cannot run on this system: /d/x: it exits 1: refusing to run: no seccomp" } };
+  const { exec } = machine((cmd) => (cmd.endsWith("/earful") ? { code: 1, stdout: JSON.stringify(out) } : undefined));
+  const update = new EarfulUpdate();
+  assert.equal(await update.run({ exec, lock, dataHome: async () => "/d", found: { ok: false, need: "install" } }), false);
+  assert.equal(update.failed, "Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help.");
+  assert.equal(update.missing, "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.");
 });
 
 test("update: a second press while one runs starts nothing (review of #58)", async () => {

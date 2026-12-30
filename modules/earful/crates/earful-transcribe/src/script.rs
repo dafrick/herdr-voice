@@ -59,6 +59,24 @@ impl Faults {
                     let _ = write_frame(channel, Kind::Reply, b"not a message");
                 }
             }
+            Fault::SecretTypeReply => {
+                if let Some(channel) = &mut self.channel {
+                    let _ = write_frame(
+                        channel,
+                        Kind::Reply,
+                        br#"{"type":"the text was marmalade on toast"}"#,
+                    );
+                }
+            }
+            Fault::SecretFieldReply => {
+                if let Some(channel) = &mut self.channel {
+                    let _ = write_frame(
+                        channel,
+                        Kind::Reply,
+                        br#"{"type":"done","job":0,"marmalade":1}"#,
+                    );
+                }
+            }
             Fault::OversizedReply => {
                 // The header alone: a body one byte longer than a reply may be, plus the kind byte.
                 let len = u32::try_from(MAX_REPLY + 2).unwrap_or(u32::MAX);
@@ -104,6 +122,8 @@ fn fault_name(fault: Fault) -> &'static str {
         Fault::StderrFlood => "stderr_flood",
         Fault::StderrEscapes => "stderr_escapes",
         Fault::StderrSecret => "stderr_secret",
+        Fault::SecretTypeReply => "secret_type_reply",
+        Fault::SecretFieldReply => "secret_field_reply",
     }
 }
 

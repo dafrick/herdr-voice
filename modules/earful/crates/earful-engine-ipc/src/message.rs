@@ -283,7 +283,25 @@ pub enum FromWorker {
 
 fn json<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, MessageError> {
     let text = std::str::from_utf8(body).map_err(|_| MessageError::NotUtf8)?;
-    serde_json::from_str(text).map_err(|e| MessageError::Malformed(e.to_string()))
+    serde_json::from_str(text).map_err(|e| MessageError::Malformed(unquoted(&e)))
+}
+
+/// What was wrong with a message, by kind and place only: serde's own words quote the value it refused (an unknown
+/// `type`, a field's name, a string), which from a worker could be the transcript, and the service logs this
+/// (add-service-log design 2, #254 review).
+fn unquoted(e: &serde_json::Error) -> String {
+    use serde_json::error::Category;
+    let kind = match e.classify() {
+        Category::Io => "an unreadable message",
+        Category::Syntax => "not JSON",
+        Category::Data => "not a known message, or a field missing, unknown or of the wrong type",
+        Category::Eof => "JSON that ends too early",
+    };
+    // Line 0: serde knows no place (a tagged message is read whole before its fields).
+    match e.line() {
+        0 => kind.to_owned(),
+        line => format!("{kind} at line {line} column {}", e.column()),
+    }
 }
 
 fn at_most(value: &str, max: usize, what: &'static str) -> Result<(), MessageError> {
@@ -818,5 +836,28 @@ mod tests {
             FromWorker::parse(&ready(1, MAX_NAME + 1)),
             Err(MessageError::TooLong("device name"))
         ));
+    }
+
+    #[test]
+    fn a_malformed_reply_is_named_by_kind_and_place_never_by_what_the_worker_sent() {
+        // A worker holds the transcript: what it sends after `ready` must not reach the service's log through the
+        // error's words (add-service-log design 2, #254 review). serde quotes the value it refused; this does not.
+        for body in [
+            r#"{"type":"papaya marmalade lighthouse"}"#,
+            r#"{"type":"done","job":0,"marmalade":1}"#,
+            r#"{"type":"done","job":"marmalade"}"#,
+            r#"{"marmalade"#,
+        ] {
+            let error = FromWorker::parse(body.as_bytes()).unwrap_err();
+            let said = error.to_string();
+            assert!(matches!(error, MessageError::Malformed(_)), "{said}");
+            assert!(!said.contains("marmalade"), "{said}");
+            assert!(said.starts_with("a malformed message: "), "{said}");
+        }
+        // Where serde knows the place, it is kept.
+        let syntax = FromWorker::parse(br#"{"marmalade"#)
+            .unwrap_err()
+            .to_string();
+        assert!(syntax.contains("at line 1 column"), "{syntax}");
     }
 }

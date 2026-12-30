@@ -676,9 +676,14 @@ export class SetupFlow {
         if (item.heard) out.push(`heard:${item.id}`);
       }
     }
-    if (this.error) out.push(this.error);
+    if (this.error) out.push(this.error, this.missing());
     if (this.current() === "done") out.push(this.doneLine(), "Done");
     return out.filter(Boolean);
+  }
+
+  /** What this system lacks, under the install check's error while that error shows (#254 review). */
+  missing() {
+    return this.error && this.error === this.update.failed ? this.update.missing : null;
   }
 
   /** The line under the steps once setup has ended. */
@@ -1016,6 +1021,7 @@ export class SetupFlow {
       body.child(this.window ? col : h_flex().gap(10).items_start().child(mark).child(col));
     }
     if (this.error) body.child(div().text_size(12).text_color(t.blocked).whitespace_normal().child(this.error));
+    if (this.missing()) body.child(div().text_size(11.5).text_color(t.dim).whitespace_normal().child(this.missing()));
     if (now === "done") {
       body.child(div().text_size(12.5).text_color(t.muted).whitespace_normal().child(this.doneLine()));
       // In the dialog Done is in the footer, beside Settings (popup.js).

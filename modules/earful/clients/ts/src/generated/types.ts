@@ -624,7 +624,9 @@ export interface Outcome {
    */
   code: OutcomeCode;
   /**
-   * Human-readable detail, such as the device that failed to open. Never transcript text.
+   * Human-readable detail, such as the device that failed to open. Never transcript text. For a failure in the
+   * speech engine it is one plain sentence, which may name a step in the herdr-voice mod (such as "choose another
+   * model in Voice: settings"); other clients get the same words.
    */
   detail?: string;
   /**

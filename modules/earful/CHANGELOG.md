@@ -42,8 +42,8 @@ One `## <version>` section per release, exactly the version (no date). The secti
   ends with `error_internal`.
 - The log is `$XDG_STATE_HOME/earful/earful.log` (0600, moved to `earful.log.1` past 1 MiB), each line with the UTC
   time in front; `earful version --json` names it as `log`.
-- A dictation's `detail` is one plain sentence that names a step in the herdr-voice mod; the chain of errors behind
-  it goes to the log, with the dictation's id.
+- A dictation's `detail` is one plain sentence, naming a step in the herdr-voice mod where there is one; the chain
+  of errors behind it goes to the log, with the dictation's id.
 - The service is not dumpable, so other processes of the same user cannot open its `/proc/<pid>/mem` or `environ`.
 
 ## 0.1.2
