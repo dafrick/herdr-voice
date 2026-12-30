@@ -192,6 +192,11 @@ pub enum Fault {
     /// A line on stderr with the word `marmalade`, as a worker that printed the transcript would; then goes on.
     /// The service's log file must not keep it (add-service-log design 2).
     StderrSecret,
+    /// A reply whose `type` is the word `marmalade`, as a worker that sent the transcript there would; the worker
+    /// is then refused. The service's log file must not keep it (add-service-log design 2, #254 review).
+    SecretTypeReply,
+    /// A reply with an unknown field named `marmalade`; the worker is then refused, and the log keeps no word of it.
+    SecretFieldReply,
 }
 
 /// One input device of a script's `devices`.

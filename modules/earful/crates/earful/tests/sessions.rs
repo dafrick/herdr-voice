@@ -631,6 +631,34 @@ fn a_failed_delivery_logs_why_but_not_the_text() {
 }
 
 #[test]
+fn what_a_worker_sends_in_a_malformed_reply_stays_out_of_the_log_file() {
+    // The dictation's line logs why it failed; a malformed reply is named by its kind and place, never by what the
+    // worker sent, which could be the transcript (add-service-log design 2, #254 review).
+    for fault in ["secret_type_reply", "secret_field_reply"] {
+        let script = json!({"version": 1, "transcripts": [{"result": "text", "text": "plain"}],
+            "worker": {"faults": [{"at": "run", "fault": fault}]}});
+        let (env, info) = serve_script(&format!("secret-{fault}"), script, None);
+        rt().block_on(async {
+            let mut ws = connect_hello(&info).await;
+            let id = start(&mut ws, json!({"sink": "return"})).await;
+            ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+            let outcome = idle(&mut ws).await;
+            assert_eq!(outcome["code"], "error_model", "{fault}: {outcome}");
+            assert_eq!(outcome["detail"], "the speech engine stopped unexpectedly");
+            let log = env.log_text();
+            assert!(
+                log.contains(&format!("earful: dictation {id} failed: ")),
+                "{fault}: {log}"
+            );
+            assert!(
+                !log.contains("marmalade"),
+                "{fault}: the worker's words in the log: {log}"
+            );
+        });
+    }
+}
+
+#[test]
 fn what_the_worker_prints_stays_out_of_the_log_file() {
     // A worker holds the transcript; one that prints it must not leave it in the file (add-service-log design 2).
     // Its stderr still reaches the service's own stderr, for `serve` run by hand.

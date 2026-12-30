@@ -1038,7 +1038,7 @@
             "description": "How it ended."
           },
           "detail": {
-            "description": "Human-readable detail, such as the device that failed to open. Never transcript text.",
+            "description": "Human-readable detail, such as the device that failed to open. Never transcript text. For a failure in the\nspeech engine it is one plain sentence, which may name a step in the herdr-voice mod (such as \"choose another\nmodel in Voice: settings\"); other clients get the same words.",
             "type": "string"
           },
           "id": {

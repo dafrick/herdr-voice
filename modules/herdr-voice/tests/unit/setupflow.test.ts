@@ -62,3 +62,21 @@ test("setup clears an uninstall flag nobody renews, so a reinstall over a broken
   await withShared(running, () => new SetupFlow({ journey: false }));
   assert.equal(typeof running["herdr-voice.uninstalling"], "number", "an uninstall under way keeps its lease");
 });
+
+test("a failed install check shows what this system lacks under the message (#254 review)", async () => {
+  const flow = new SetupFlow({ journey: false });
+  flow.lock = { version: "0.2.0", protocol: "1.5.0", assets: {} };
+  flow.update.run = async () => {
+    flow.update.failed = "Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help.";
+    flow.update.missing = "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.";
+    return false;
+  };
+  await flow.install(cx);
+  const words = flow.words();
+  const at = words.indexOf("Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help.");
+  assert.ok(at >= 0, JSON.stringify(words));
+  assert.equal(words[at + 1], "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.");
+  // Another error later does not keep the line.
+  flow.error = "Couldn't change the layout: x";
+  assert.ok(!flow.words().includes("The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox."));
+});
