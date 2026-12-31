@@ -96,7 +96,8 @@ jobs:
                       out, i = out + re.escape(body[i]), i + 1
               # A path that names a folder covers what is in it; `docs/*` covers only the files right in docs/.
               tail = "/.*" if pattern.endswith("/") else "" if pattern.endswith("/*") else "(?:/.*)?"
-              return re.compile(("" if anchored else "(?:.*/)?") + out + tail)
+              # DOTALL: a newline is a character of a file name like any other.
+              return re.compile(("" if anchored else "(?:.*/)?") + out + tail, re.DOTALL)
 
 
           def rules(text):
@@ -156,7 +157,8 @@ jobs:
           if latest and latest["state"] == "APPROVED" and latest["commit_id"] == head:
               report(f"@{OWNER} approved {head}, the latest commit.")
               sys.exit(0)
-          listed = "\n".join(f"- `{p}`" for p in touched)
+          # Names are printed as JSON strings: a newline in one cannot start a line the runner reads as a command.
+          listed = "\n".join(f"- `{json.dumps(p)}`" for p in touched)
           report(f"This pull request changes files @{OWNER} owns, so it needs @{OWNER}'s approval on the latest commit ({head}):\n{listed}")
           sys.exit(1)
           PY

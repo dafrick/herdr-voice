@@ -20,6 +20,7 @@ const head = "1".repeat(40);
 const base = "2".repeat(40);
 const older = "3".repeat(40);
 const token = "test-token";
+const branch = "feature";
 
 /** The one `run:` of `job` in `workflow`, as the runner would run it. */
 function stepRun(workflow: string, job: string): string {
@@ -49,6 +50,13 @@ interface Review {
   commit_id: string;
 }
 
+interface Run {
+  id: number;
+  status: string;
+  head_branch?: string;
+  head_repository?: { full_name: string };
+}
+
 interface Fake {
   codeowners?: string | null;
   files?: { filename: string; previous_filename?: string }[];
@@ -56,8 +64,10 @@ interface Fake {
   liveHead?: string;
   reviews?: Review[];
   pageSize?: number;
-  runs?: { id: number; status: string }[];
+  runs?: Run[];
   rerunStatus?: number;
+  /** How many times a run reports `in_progress` when read on its own before it reports `completed`. */
+  busyPolls?: number;
 }
 
 interface Seen {
@@ -69,6 +79,7 @@ interface Seen {
 /** A loopback GitHub API with one pull request; pages lists by `pageSize` with `Link` headers, as GitHub does. */
 async function fakeApi(fake: Fake): Promise<{ url: string; seen: Seen[]; close: () => Promise<void> }> {
   const seen: Seen[] = [];
+  let polls = 0;
   const pageSize = fake.pageSize ?? 100;
   let origin = "";
   const json = (res: ServerResponse, status: number, body: unknown, link?: string) => {
@@ -104,7 +115,13 @@ async function fakeApi(fake: Fake): Promise<{ url: string; seen: Seen[]; close: 
       return paged(req, res, reviews);
     }
     if (req.method === "GET" && path === `${prefix}/actions/workflows/owner-approval.yml/runs`) {
-      return json(res, 200, { workflow_runs: fake.runs ?? [] });
+      const runs = (fake.runs ?? []).map((r) => ({ head_branch: branch, head_repository: { full_name: repo }, ...r }));
+      return json(res, 200, { workflow_runs: runs });
+    }
+    const one = path.match(new RegExp(`^${prefix}/actions/runs/(\\d+)$`));
+    if (req.method === "GET" && one) {
+      polls++;
+      return json(res, 200, { id: Number(one[1]), status: polls > (fake.busyPolls ?? 0) ? "completed" : "in_progress" });
     }
     const rerun = path.match(new RegExp(`^${prefix}/actions/runs/(\\d+)/rerun$`));
     if (req.method === "POST" && rerun) {
@@ -119,7 +136,7 @@ async function fakeApi(fake: Fake): Promise<{ url: string; seen: Seen[]; close: 
 }
 
 /** Runs a workflow step's script as the runner does (bash -eo pipefail), with the runner's variables. */
-async function runStep(script: string, api: string, event: unknown): Promise<{ code: number; out: string }> {
+async function runStep(script: string, api: string, event: unknown, extraEnv: NodeJS.ProcessEnv = {}): Promise<{ code: number; out: string }> {
   const dir = makeTree({ "event.json": JSON.stringify(event), "summary.md": "" });
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -130,6 +147,7 @@ async function runStep(script: string, api: string, event: unknown): Promise<{ c
     GITHUB_SHA: base,
     GITHUB_EVENT_PATH: join(dir, "event.json"),
     GITHUB_STEP_SUMMARY: join(dir, "summary.md"),
+    ...extraEnv,
   };
   const child = spawn("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { env, cwd: dir });
   let out = "";
@@ -238,6 +256,13 @@ test("a missing CODEOWNERS fails closed", async () => {
   assert.equal(r.code, 1, r.out);
 });
 
+test("file names are printed escaped, so a name cannot start a workflow command", async () => {
+  const r = await decide({ files: [{ filename: ".github/a\n::warning::fake\r%0A" }] });
+  assert.equal(r.code, 1, r.out);
+  assert.ok(!r.out.split("\n").some((l) => l.startsWith("::")), r.out);
+  assert.ok(r.out.includes(String.raw`.github/a\n::warning::fake\r%0A`), r.out);
+});
+
 test("CODEOWNERS patterns match as GitHub matches them", async () => {
   const owned = async (filename: string, codeowners = ownerCodeowners) => (await decide({ codeowners, files: [{ filename }] })).code === 1;
   // A trailing slash: everything under that folder, at any depth; the leading slash anchors it at the root.
@@ -267,36 +292,67 @@ test("CODEOWNERS patterns match as GitHub matches them", async () => {
   assert.equal(await owned("x.txt", "x.txt @someone @DaFrick\n"), true);
 });
 
-async function rerun(fake: Fake, event: unknown = { pull_request: { number: pr, head: { sha: head } }, review: { state: "approved" } }) {
+const reviewEvent = { pull_request: { number: pr, head: { sha: head, ref: branch, repo: { full_name: repo } } }, review: { state: "approved" } };
+
+/** The re-run step; it polls without pausing, at most `polls` times, so no test waits on a clock. */
+async function rerun(fake: Fake, polls = "5") {
   const api = await fakeApi(fake);
   try {
-    const r = await runStep(stepRun("owner-approval-rerun.yml", "owner-approval-rerun"), api.url, event);
+    const r = await runStep(stepRun("owner-approval-rerun.yml", "owner-approval-rerun"), api.url, reviewEvent, {
+      OWNER_APPROVAL_POLL_SECONDS: "0",
+      OWNER_APPROVAL_POLLS: polls,
+    });
     return { ...r, seen: api.seen };
   } finally {
     await api.close();
   }
 }
 
+const posts = (seen: Seen[]) => seen.filter((s) => s.method === "POST").map((s) => s.url);
+
 test("a review re-runs the latest owner-approval run of the head commit", async () => {
   const r = await rerun({ runs: [{ id: 42, status: "completed" }, { id: 41, status: "completed" }] });
   assert.equal(r.code, 0, r.out);
   const list = r.seen.find((s) => s.url.includes("/actions/workflows/owner-approval.yml/runs"));
   assert.ok(list?.url.includes(`head_sha=${head}`) && list.url.includes("event=pull_request_target"), list?.url);
-  assert.deepEqual(r.seen.filter((s) => s.method === "POST").map((s) => s.url), [`/repos/${repo}/actions/runs/42/rerun`]);
+  assert.ok(list?.url.includes("per_page=100"), list?.url);
+  assert.deepEqual(posts(r.seen), [`/repos/${repo}/actions/runs/42/rerun`]);
+});
+
+test("of two pull requests with the same head commit, the run of this one's branch and repository is re-run", async () => {
+  const r = await rerun({
+    runs: [
+      { id: 44, status: "completed", head_repository: { full_name: "someone/fork" } },
+      { id: 43, status: "completed", head_branch: "other" },
+      { id: 42, status: "completed" },
+    ],
+  });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(posts(r.seen), [`/repos/${repo}/actions/runs/42/rerun`]);
 });
 
 test("a review with no run to re-run, or a refused re-run, fails and says what to do", async () => {
-  const none = await rerun({ runs: [] });
+  const none = await rerun({ runs: [{ id: 43, status: "completed", head_branch: "other" }] });
   assert.equal(none.code, 1, none.out);
   assert.match(none.out, /no owner-approval run/);
+  assert.deepEqual(posts(none.seen), []);
   const refused = await rerun({ runs: [{ id: 42, status: "completed" }], rerunStatus: 403 });
   assert.equal(refused.code, 1, refused.out);
   assert.match(refused.out, /re-run .*owner-approval.* by hand/);
 });
 
-test("a review while the run is still going re-runs nothing and says so", async () => {
-  const r = await rerun({ runs: [{ id: 42, status: "in_progress" }] });
+test("a review while the run is still going waits for it to end, then re-runs it", async () => {
+  const r = await rerun({ runs: [{ id: 42, status: "in_progress" }], busyPolls: 2 });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.seen.filter((s) => s.method === "GET" && s.url === `/repos/${repo}/actions/runs/42`).length, 3);
+  assert.deepEqual(posts(r.seen), [`/repos/${repo}/actions/runs/42/rerun`]);
+});
+
+test("a run that does not end within the polls is not re-run, and the job says to re-run it by hand", async () => {
+  const r = await rerun({ runs: [{ id: 42, status: "queued" }], busyPolls: 100 }, "3");
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /still running/);
-  assert.ok(!r.seen.some((s) => s.method === "POST"));
+  assert.match(r.out, /by hand/);
+  assert.equal(r.seen.filter((s) => s.method === "GET" && s.url === `/repos/${repo}/actions/runs/42`).length, 3);
+  assert.deepEqual(posts(r.seen), []);
 });

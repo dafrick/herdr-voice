@@ -20,18 +20,24 @@ for a code owner when the ruleset requires no approvals (proposal).
    last matching line decides.
 2. **Reviews re-run the decision from a second workflow.** A review does not trigger `pull_request_target`, so
    `owner-approval-rerun.yml` runs on `pull_request_review` (submitted, edited, dismissed) and re-runs the latest
-   `pull_request_target` run of `owner-approval.yml` for the head commit; that run's job is the one that turns green.
+   `pull_request_target` run of `owner-approval.yml` for the head commit, branch and repository of the pull request
+   (another pull request can share the commit); that run's job is the one that turns green. A run still going may
+   have read the reviews before this one, so the job waits for it to end, polling within its timeout, and then
+   re-runs it.
    It is a file of its own because in the same file a review event would also post a skipped `owner-approval`
    check, which GitHub counts as passing, and would run the pull request's version of the workflow. Its token can
-   only manage Actions runs. When the run is still going, or GitHub refuses the re-run (a fork's read-only token),
-   it fails and says to re-run by hand.
+   only manage Actions runs. When there is no such run, the run does not end in time, or GitHub refuses the re-run
+   (a fork's read-only token), it fails and says to re-run by hand. Two pull requests from the same branch of the
+   same repository into different bases cannot be told apart this way; the newest run of the two is re-run.
 3. **The logic is inline Python, tested as written.** Checking out the base commit to run a repo script would need
    Nix and the dev shell in a job that should take seconds, and a checkout in a `pull_request_target` job is what
    such workflows go wrong with. So each job runs one `python3 -I - <<'PY'` script (the runner's Python, standard
    library only), and `scripts/owner-approval.test.ts` takes that step's text from the workflow and runs it against a
    loopback fake of the API. `actions-check` allows this for exactly these two jobs (`inlineScriptJobs`), only when
-   the job uses no action, the heredoc is quoted and ends on the script's last line, and no `${{ }}` expression is
-   in it (the scripts read the event from `GITHUB_EVENT_PATH`).
+   the job uses no action, neither it nor its step sets `if:` or `continue-on-error:` (either could pass the job
+   without the script deciding), the heredoc is quoted and ends on the script's last line, and no `${{ }}`
+   expression is in it (the scripts read the event from `GITHUB_EVENT_PATH`). File names are printed as JSON strings,
+   so a newline in one cannot start a line the runner reads as a workflow command.
 4. **zizmor's `dangerous-triggers` is ignored on that one trigger,** with the reason on the comment: nothing is
    checked out, no pull request code runs, the token is read-only. `suppress-check` now asks a reason of every
    zizmor ignore comment.

@@ -5,7 +5,8 @@
 //   results: its steps may run `exit 1` and nothing else, so it needs no checkout and no Nix.
 // - the jobs in `inlineScriptJobs` (the owner-approval check, which must check out nothing) may instead run an inline
 //   Python script, `python3 -I - <<'PY'` to the one `PY` line that ends it, with no `${{ }}` expression in it; such a
-//   job may use no action, so it checks out nothing and runs nothing but that script.
+//   job may use no action, so it checks out nothing and runs nothing but that script, and neither it nor its steps
+//   may set `if:` or `continue-on-error:`, which could pass it without the script deciding.
 // - a `run:` step sets no `env:` but the keys in `allowedRunEnv`, each only to the values allowed there (GH_TOKEN to
 //   the job's own token), and no `working-directory:`, either of which could point just or the shell somewhere else;
 // - no `env:` of the workflow or a job sets a variable that changes what the shell, just or the loader runs
@@ -280,16 +281,37 @@ export function checkWorkflow(root: string, file: string): Problem[] {
   return problems;
 }
 
-/** An inline-script job uses no action, at the job or in a step (header). */
+/**
+ * An inline-script job uses no action, at the job or in a step, and has no `if:` or `continue-on-error:` there: a
+ * skipped job or step, or an error let through, passes the job without its script deciding (header).
+ */
 function checkInlineJob(file: string, job: string, value: Node): Problem[] {
   const steps = get(value, "steps");
-  const uses = [get(value, "uses"), ...(steps?.kind === "seq" ? steps.items.map((s) => get(s, "uses")) : [])];
-  return uses.flatMap((u) => (u ? [{
-    file,
-    line: u.line,
-    rule: "actions.inline-script",
-    message: `job ${job} runs an inline script, so it may use no action: it must check out and run nothing else`,
-  }] : []));
+  const nodes = [value, ...(steps?.kind === "seq" ? steps.items : [])];
+  const problems: Problem[] = [];
+  for (const node of nodes) {
+    const uses = get(node, "uses");
+    if (uses) {
+      problems.push({
+        file,
+        line: uses.line,
+        rule: "actions.inline-script",
+        message: `job ${job} runs an inline script, so it may use no action: it must check out and run nothing else`,
+      });
+    }
+    for (const key of ["if", "continue-on-error"]) {
+      const v = get(node, key);
+      if (v) {
+        problems.push({
+          file,
+          line: v.line,
+          rule: "actions.inline-script",
+          message: `job ${job} runs an inline script and sets \`${key}:\`, which could let it pass without the script deciding`,
+        });
+      }
+    }
+  }
+  return problems;
 }
 
 /** The jobs a `needs:` names: `[a, b]`, a block sequence or one name. */

@@ -11,7 +11,8 @@ on:
 
 permissions: {}
 
-# One re-run at a time per pull request; reviews in quick succession queue rather than cancel each other.
+# One re-run job at a time per pull request. GitHub keeps at most one waiting behind it: a newer review replaces an
+# older waiting one, which is harmless, since the newest still re-runs the check.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: false
@@ -29,10 +30,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -I - <<'PY'
-          import json, os, sys, urllib.error, urllib.request
+          import json, os, sys, time, urllib.error, urllib.request
 
           API = os.environ["GITHUB_API_URL"].rstrip("/")
           REPO = os.environ["GITHUB_REPOSITORY"]
+          # A run still going may have read the reviews before this one: wait for it, 24 times 10 s, inside the job's
+          # 5 minutes. The tests set both to poll without pausing.
+          POLL_SECONDS = float(os.environ.get("OWNER_APPROVAL_POLL_SECONDS", "10"))
+          POLLS = int(os.environ.get("OWNER_APPROVAL_POLLS", "24"))
 
 
           def call(method, path):
@@ -47,14 +52,23 @@ jobs:
 
 
           with open(os.environ["GITHUB_EVENT_PATH"]) as f:
-              head = json.load(f)["pull_request"]["head"]["sha"]
+              pr_head = json.load(f)["pull_request"]["head"]
+          head = pr_head["sha"]
           by_hand = f"re-run the `owner-approval` check of {head} by hand"
-          runs = call("GET", f"/repos/{REPO}/actions/workflows/owner-approval.yml/runs?event=pull_request_target&head_sha={head}&per_page=1")["workflow_runs"]
-          if not runs:
-              print(f"There is no owner-approval run for {head} to re-run; {by_hand} once it exists.")
+          # Another pull request can have the same head commit; its runs are not this one's. Runs come newest first.
+          runs = call("GET", f"/repos/{REPO}/actions/workflows/owner-approval.yml/runs?event=pull_request_target&head_sha={head}&per_page=100")["workflow_runs"]
+          run = next((r for r in runs if r.get("head_branch") == pr_head["ref"]
+                      and (r.get("head_repository") or {}).get("full_name") == pr_head["repo"]["full_name"]), None)
+          if run is None:
+              print(f"There is no owner-approval run for {head} of this pull request to re-run; {by_hand} once it exists.")
               sys.exit(1)
-          run = runs[0]
-          if run["status"] != "completed":
+          status = run["status"]
+          for _ in range(POLLS if status != "completed" else 0):
+              time.sleep(POLL_SECONDS)
+              status = call("GET", f"/repos/{REPO}/actions/runs/{run['id']}")["status"]
+              if status == "completed":
+                  break
+          if status != "completed":
               print(f"The owner-approval run {run['id']} is still running and may have read the reviews before this one; {by_hand} when it ends.")
               sys.exit(1)
           try:

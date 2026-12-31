@@ -21,7 +21,8 @@ owner, without the owner's approval (ADR 0026). Typical fixes: generated files o
 the user journeys your change ran, why each ran, and a link to their storyboards.
 
 **Owner's approval.** A pull request that touches a path the owner owns needs their approval of its latest commit:
-the `owner-approval` check fails until then, and fails again after a new push. Their review re-runs it. Known gap:
+the `owner-approval` check fails until then, and fails again after a new push. Their review re-runs it; on a pull
+request from a fork, or if the check is still red after the approval, re-run `owner-approval` by hand. Known gap:
 GitHub matches the check by its name, so a pull request could add a workflow that posts a passing `owner-approval`
 of its own; the check stops mistakes, not someone going around it on purpose. Releases are guarded separately: only
 the owner can approve the `release` environment.

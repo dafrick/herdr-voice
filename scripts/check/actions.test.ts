@@ -250,6 +250,24 @@ test("an inline-script job uses no action, so it checks out and runs nothing but
   assert.match(checkActions(root)[0].message, /job owner-approval runs an inline script, so it may use no action/);
 });
 
+test("an inline-script job and its step have no `if:` or `continue-on-error:`, which could pass it without the script", () => {
+  const cases: [string, string, string][] = [
+    ["    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    if: false\n", ".github/workflows/owner-approval.yml:10: actions.inline-script"],
+    ["    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    continue-on-error: true\n", ".github/workflows/owner-approval.yml:10: actions.inline-script"],
+    ["      - name: Check\n", "      - name: Check\n        if: github.event.pull_request.draft\n", ".github/workflows/owner-approval.yml:14: actions.inline-script"],
+    ["      - name: Check\n", "      - name: Check\n        continue-on-error: ${{ true }}\n", ".github/workflows/owner-approval.yml:14: actions.inline-script"],
+  ];
+  for (const [from, to, want] of cases) {
+    const root = inlineTree(inlineWorkflow().replace(from, to));
+    assert.deepEqual(found(root).filter((f) => f.endsWith("inline-script")), [want], to);
+    assert.match(checkActions(root).find((p) => p.rule === "actions.inline-script")!.message, /could let it pass without the script deciding/);
+  }
+  // `timeout-minutes` only makes it fail sooner.
+  assert.deepEqual(found(inlineTree(inlineWorkflow().replace("    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n"))), []);
+  // Other jobs keep their conditions.
+  assert.deepEqual(found(inlineTree(goodWorkflow.replace("    runs-on: ubuntu-24.04\n    permissions:", "    runs-on: ubuntu-24.04\n    if: always()\n    permissions:"), "ci.yml")), []);
+});
+
 test("an inline script is only Python from a quoted heredoc, with no expression and nothing after it", () => {
   const expression = inlineTree(inlineWorkflow("owner-approval", 'print("${{ github.event.pull_request.title }}")'));
   assert.deepEqual(found(expression), [".github/workflows/owner-approval.yml:16: actions.inline-script"]);
