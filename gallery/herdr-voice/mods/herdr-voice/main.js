@@ -38,7 +38,7 @@ import {
   theme,
   window as appWindow,
 } from "herdr";
-import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, toastAction, toastClick, toastFor } from "./lib/control.js";
+import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, startFailure, targetOf, toastAction, toastClick, toastFor } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, helloTime, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
 import { JOURNEY } from "./lib/journey.js";
 import { pinnedVersion } from "./lib/install.js";
@@ -617,7 +617,8 @@ class Mic {
     if (e?.is?.(ERROR.target_not_found)) return { kind: "note", level: "info", text: "Focus a terminal to dictate" };
     if (e?.is?.(ERROR.error_model)) return { kind: "note", level: "error", text: "No speech model installed", action: { label: "Set up", command: "setup" }, badge: "error" };
     if (e?.is?.(ERROR.sink_unavailable)) return { kind: "note", level: "error", text: "This Earful can't type into herdr", badge: "error" };
-    return { kind: "note", level: "error", text: "Couldn't start dictation", action: { label: "Show", command: "show" }, badge: "error" };
+    const failure = startFailure(e);
+    return { kind: "note", level: "error", text: "Couldn't start dictation", action: { label: "Show", command: "show" }, badge: "error", failure };
   }
 
   /** × and the palette's cancel: our dictation, or in the busy state the one recording elsewhere. */
@@ -716,6 +717,8 @@ class Mic {
   /** A note's action. */
   async act(action, cx) {
     const c = this.control;
+    // What a failure's Show puts in the popup (#243).
+    const failure = c.form?.failure ?? null;
     if (c.form) c.expire(c.form.id);
     switch (action?.command) {
       case "insert": {
@@ -733,7 +736,7 @@ class Mic {
         return;
       }
       case "show":
-        return this.openPopup("result");
+        return this.openPopup("result", { failure });
       case "microphone":
         return this.openPopup("microphone");
       case "setup":
@@ -765,7 +768,7 @@ class Mic {
    * The popup at `section` (`result`, `microphone`, `setup`); without one, setup until it has ended. `dialog`: a
    * centred dialog, as setup always is, rather than a popup at the pointer.
    */
-  openPopup(section, { dialog = false } = {}) {
+  openPopup(section, { dialog = false, failure = null } = {}) {
     const at = section ?? (this.control.setup || shared(SETUP_DONE_KEY) !== true ? "setup" : "result");
     if (this.control.badge === "kept" && at === "result") this.control.badge = null;
     const centred = dialog || at === "setup";
@@ -774,7 +777,7 @@ class Mic {
       kind: centred ? "dialog" : "popup",
       width: centred ? 460 : 380,
       height: 560,
-      props: { view: "popup", section: at, journey: this.journey },
+      props: { view: "popup", section: at, journey: this.journey, ...(failure ? { failure } : {}) },
     });
   }
 

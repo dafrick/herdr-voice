@@ -33,6 +33,40 @@ export class InstallError extends Error {
   }
 }
 
+/** How `earful version --json` begins its message for an engine that cannot run here. */
+const UNAVAILABLE = "Earful's speech engine cannot run on this system: ";
+
+/**
+ * Whether `earful version --json`'s message says the system would not run the engine: a noexec folder, or a file
+ * that lost its execute permission, which a reinstall fixes.
+ */
+function lostExecute(message) {
+  return typeof message === "string" && /noexec/.test(message);
+}
+
+/**
+ * What this system lacks for Earful's speech engine, in one plain line, from `earful version --json`'s message for
+ * `worker_unavailable` or `no_proc` (the worker's refusal, a signal, a mount): the known cases in plain words, and
+ * any other in Earful's own words, without their lead; null when there is none.
+ */
+export function whatIsMissing(message) {
+  const line = typeof message === "string" ? message.replace(/\s+/g, " ").trim() : "";
+  if (!line) return null;
+  if (/SIGILL|instruction this CPU/.test(line)) return "This computer's processor lacks instructions Earful's speech engine was built for.";
+  // Earful cannot tell a noexec folder from a file that lost its execute permission, so both are said.
+  if (lostExecute(line)) return "This system won't run Earful's speech engine: its folder may be on a noexec mount, or the file has lost its execute permission.";
+  if (/\/proc is not mounted/.test(line)) return "/proc is not mounted, so Earful can't check its speech engine.";
+  // No seccomp at all (the worker's own refusal, or no such system call), or one that refused the filter.
+  if (/refusing to run: no seccomp|system call filter: .*(os error 38|Function not implemented)/.test(line)) {
+    return "The kernel has no seccomp, which Earful needs to keep its speech engine in a sandbox.";
+  }
+  if (/cannot install its system call filter/.test(line)) return "The kernel refused the system call filter Earful uses to keep its speech engine in a sandbox.";
+  if (/cannot apply Landlock/.test(line)) return "The kernel's Landlock refused a rule Earful needs to protect your files.";
+  const own = line.startsWith(UNAVAILABLE) ? line.slice(UNAVAILABLE.length) : line;
+  const sentence = own[0].toUpperCase() + own.slice(1);
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
 /**
  * The lock file's content, checked: `{version, protocol, assets: {"linux-x86_64": {url, sha256}, ...}}`. Each URL
  * must be exactly that release's tarball for its platform on Earful's GitHub releases (`releaseUrl`).
@@ -156,6 +190,19 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
       } catch {
         v = {};
       }
+      // A worker build missing, changed, unlisted or of another version (isolate-speech-engine design 5, 10a).
+      if (v?.error?.code === "broken_install") {
+        throw new InstallError("check", "The downloaded Earful is broken, so nothing was installed. Run setup again to reinstall it.", `${v.error.message ?? ""}`);
+      }
+      // The listed engine refuses to run here (seccomp, Landlock, the CPU), or /proc is missing: not the download.
+      if (v?.error?.code === "worker_unavailable" || v?.error?.code === "no_proc") {
+        // A file that lost its execute permission is one reinstalling fixes: no "won't help" then (#254 review).
+        const advice = lostExecute(v.error.message) ? "" : " Reinstalling won't help.";
+        const e = new InstallError("check", `Earful's speech engine can't run on this system, so nothing was installed.${advice}`, `${v.error.message ?? ""}`);
+        // What is missing, which setup shows under the message (#254 review).
+        e.missing = whatIsMissing(e.detail);
+        throw e;
+      }
       return r?.code === 0 && v.version === lock.version && protocolFit(v.protocol, lock.protocol) === "ok";
     };
     if (!(await fits(staging))) throw new InstallError("check", "The installed Earful is not the expected release");
@@ -223,6 +270,8 @@ export class EarfulUpdate {
   constructor() {
     this.step = null;
     this.failed = null;
+    /** What this system lacks, when the install check said the engine can't run here (`whatIsMissing`). */
+    this.missing = null;
     this.stop = null;
     /** The version the last update installed. */
     this.version = null;
@@ -237,6 +286,7 @@ export class EarfulUpdate {
     if (this.busy || !lock) return false;
     this.step = "Starting…";
     this.failed = null;
+    this.missing = null;
     notify();
     try {
       const r = await updateEarful({
@@ -254,6 +304,7 @@ export class EarfulUpdate {
       return true;
     } catch (e) {
       this.failed = e instanceof InstallError ? e.message : `The install failed: ${e?.message ?? e}`;
+      this.missing = e instanceof InstallError ? (e.missing ?? null) : null;
       return false;
     } finally {
       this.step = null;
