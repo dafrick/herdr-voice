@@ -42,6 +42,13 @@ const markers: Marker[] = [
     hint: "add the reason after the marker, such as `-- synthetic value for a test`",
   },
   {
+    // zizmor's ignore comment in a workflow; zizmor itself reads no reason, so the reason follows `--`.
+    name: "zizmor" + ": ignore[…]",
+    pattern: new RegExp("zizmor" + String.raw`:\s*ignore\[[^\]]*\](.*)`),
+    hasReason: (rest) => /--\s*\S/.test(restText(rest)),
+    hint: "add the reason after `--`",
+  },
+  {
     // timing-check's exception (nightly-performance design 4): the reason follows the colon.
     name: "// tim" + "ing:",
     pattern: new RegExp(String.raw`//\s*tim` + String.raw`ing:(.*)`),

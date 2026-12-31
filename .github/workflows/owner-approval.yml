@@ -1,0 +1,162 @@
+# The owner's approval of the paths they own (enforce-owner-approval design 1; ADR 0026). The `main` ruleset asks
+# for code owners' review but no approvals, and GitHub enforces neither then; this check does. It fails when a pull
+# request changes a path `.github/CODEOWNERS` gives @dafrick and @dafrick's latest review is not an approval of
+# the pull request's current head commit. A pull request that touches no such path passes at once.
+#
+# It runs on `pull_request_target`, so the workflow and the CODEOWNERS that judge a pull request are the base
+# branch's, never the pull request's own. It checks out nothing and runs no code from the pull request: the
+# script below only reads the pull request through the API, with a token that can read and nothing more. A review
+# re-runs this run (owner-approval-rerun.yml), so the result here is what turns green.
+#
+# Known gap: the ruleset matches checks by name, so a pull request could add a workflow of its own whose job is
+# also called `owner-approval` and post a pass. This check stops mistakes, not someone going around it on purpose;
+# releases are guarded separately, in the `release` environment only the owner can approve.
+name: Owner approval
+
+on:
+  # zizmor: ignore[dangerous-triggers] -- checks out nothing, runs no pull request code, read-only token (header)
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+# A newer event of the same pull request replaces a run still going; the run of the newest commit decides.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  owner-approval:
+    name: owner-approval
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # CODEOWNERS at the commit this workflow runs from
+      pull-requests: read # the pull request, its files and its reviews
+    steps:
+      - name: Check the owner's approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import base64, json, os, re, sys, urllib.error, urllib.request
+
+          OWNER = "dafrick"
+          API = os.environ["GITHUB_API_URL"].rstrip("/")
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          DECIDING = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
+
+
+          def request(url):
+              if not url.startswith(API + "/"):
+                  raise SystemExit(f"refusing to follow a link off the API: {url}")
+              req = urllib.request.Request(url, headers={
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as res:
+                      return json.load(res), res.headers.get("Link", "")
+              except urllib.error.HTTPError as e:
+                  raise SystemExit(f"GitHub refused {url}: {e.code} {e.reason}")
+
+
+          def one(path):
+              return request(API + path)[0]
+
+
+          def every(path):
+              items, url = [], API + path + ("&" if "?" in path else "?") + "per_page=100"
+              while url:
+                  page, link = request(url)
+                  items += page
+                  url = next((m.group(1) for m in re.finditer(r'<([^>]+)>;\s*rel="next"', link)), None)
+              return items
+
+
+          def pattern_regex(pattern):
+              # CODEOWNERS (gitignore) rules: a slash at the start or in the middle anchors at the root; a trailing
+              # slash means everything under that folder; `**` is any number of folders; `*` and `?` stay in one
+              # folder.
+              anchored = pattern.startswith("/") or "/" in pattern.rstrip("/")
+              body = pattern.strip("/")
+              out, i = "", 0
+              while i < len(body):
+                  if body.startswith("**/", i):
+                      out, i = out + "(?:.*/)?", i + 3
+                  elif body.startswith("**", i):
+                      out, i = out + ".*", i + 2
+                  elif body[i] == "*":
+                      out, i = out + "[^/]*", i + 1
+                  elif body[i] == "?":
+                      out, i = out + "[^/]", i + 1
+                  else:
+                      out, i = out + re.escape(body[i]), i + 1
+              # A path that names a folder covers what is in it; `docs/*` covers only the files right in docs/.
+              tail = "/.*" if pattern.endswith("/") else "" if pattern.endswith("/*") else "(?:/.*)?"
+              return re.compile(("" if anchored else "(?:.*/)?") + out + tail)
+
+
+          def rules(text):
+              out = []
+              for line in text.splitlines():
+                  line = re.sub(r"(^|\s)#.*$", "", line).strip()
+                  if not line:
+                      continue
+                  pattern, *owners = line.split()
+                  out.append((pattern_regex(pattern), {o.lower() for o in owners}))
+              return out
+
+
+          def owned(path, rules):
+              owners = set()
+              for regex, line_owners in rules:
+                  if regex.fullmatch(path):
+                      owners = line_owners
+              return "@" + OWNER in owners
+
+
+          def report(text):
+              print(text)
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary:
+                  with open(summary, "a") as f:
+                      f.write(text + "\n")
+
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+              event = json.load(f)
+          number = event["pull_request"]["number"]
+          event_head = event["pull_request"]["head"]["sha"]
+          base = os.environ["GITHUB_SHA"]
+
+          pr = one(f"/repos/{REPO}/pulls/{number}")
+          head = pr["head"]["sha"]
+          if head != event_head:
+              report(f"The pull request has a newer commit ({head}) than this run's ({event_head}); the run for it decides.")
+              sys.exit(1)
+
+          content = one(f"/repos/{REPO}/contents/.github/CODEOWNERS?ref={base}")
+          codeowners = rules(base64.b64decode(content["content"]).decode())
+          files = every(f"/repos/{REPO}/pulls/{number}/files")
+          if len(files) < pr["changed_files"]:
+              report(f"GitHub listed {len(files)} of the pull request's {pr['changed_files']} changed files, so this check cannot tell what it touches; it needs @{OWNER}'s approval on the latest commit.")
+              sys.exit(1)
+          paths = sorted({p for f in files for p in (f["filename"], f.get("previous_filename")) if p})
+          touched = [p for p in paths if owned(p, codeowners)]
+          if not touched:
+              report(f"The pull request touches no path @{OWNER} owns.")
+              sys.exit(0)
+
+          reviews = [r for r in every(f"/repos/{REPO}/pulls/{number}/reviews")
+                     if (r.get("user") or {}).get("login", "").lower() == OWNER and r["state"] in DECIDING]
+          latest = reviews[-1] if reviews else None
+          if latest and latest["state"] == "APPROVED" and latest["commit_id"] == head:
+              report(f"@{OWNER} approved {head}, the latest commit.")
+              sys.exit(0)
+          listed = "\n".join(f"- `{p}`" for p in touched)
+          report(f"This pull request changes files @{OWNER} owns, so it needs @{OWNER}'s approval on the latest commit ({head}):\n{listed}")
+          sys.exit(1)
+          PY

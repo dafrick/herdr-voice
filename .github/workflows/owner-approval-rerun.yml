@@ -1,0 +1,66 @@
+# Re-runs owner-approval.yml when a review is submitted, edited or dismissed (enforce-owner-approval design 2), so
+# the base branch's `owner-approval` job decides again and its result is the one that changes. This is a file of its
+# own: a review event runs the pull request's version of a workflow, and in owner-approval.yml it would also post a
+# skipped `owner-approval` check, which the ruleset counts as a pass. This job decides nothing and only re-runs; on
+# a pull request from a fork its token cannot, and the owner re-runs owner-approval by hand.
+name: Owner approval re-run
+
+on:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+# One re-run at a time per pull request; reviews in quick succession queue rather than cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  owner-approval-rerun:
+    name: owner-approval-rerun
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # find and re-run the owner-approval run of the pull request's head commit
+    steps:
+      - name: Re-run the owner-approval check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          API = os.environ["GITHUB_API_URL"].rstrip("/")
+          REPO = os.environ["GITHUB_REPOSITORY"]
+
+
+          def call(method, path):
+              req = urllib.request.Request(API + path, method=method, headers={
+                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              with urllib.request.urlopen(req, timeout=30) as res:
+                  body = res.read()
+                  return json.loads(body) if body else None
+
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+              head = json.load(f)["pull_request"]["head"]["sha"]
+          by_hand = f"re-run the `owner-approval` check of {head} by hand"
+          runs = call("GET", f"/repos/{REPO}/actions/workflows/owner-approval.yml/runs?event=pull_request_target&head_sha={head}&per_page=1")["workflow_runs"]
+          if not runs:
+              print(f"There is no owner-approval run for {head} to re-run; {by_hand} once it exists.")
+              sys.exit(1)
+          run = runs[0]
+          if run["status"] != "completed":
+              print(f"The owner-approval run {run['id']} is still running and may have read the reviews before this one; {by_hand} when it ends.")
+              sys.exit(1)
+          try:
+              call("POST", f"/repos/{REPO}/actions/runs/{run['id']}/rerun")
+          except urllib.error.HTTPError as e:
+              print(f"GitHub refused to re-run owner-approval run {run['id']} ({e.code} {e.reason}); {by_hand}.")
+              sys.exit(1)
+          print(f"Re-ran owner-approval run {run['id']} for {head}.")
+          PY

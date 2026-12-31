@@ -211,6 +211,57 @@ test("a run step may set GH_TOKEN to the job's own token, and nothing else", () 
   assert.deepEqual(found(withEnv("GITHUB_TOKEN", "${{ github.token }}")), [".github/workflows/ci.yml:21: actions.env"]);
 });
 
+const inlineWorkflow = (job = "owner-approval", script = 'import sys\nprint("ok")\nsys.exit(0)', extraStep = "") => `name: Owner approval
+on:
+  pull_request_target:
+permissions:
+  contents: read
+jobs:
+  ${job}:
+    name: ${job}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:${extraStep}
+      - name: Check
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+${script.split("\n").map((l) => `          ${l}`).join("\n")}
+          PY
+`;
+
+const inlineTree = (workflow: string, file = "owner-approval.yml") => makeTree({ [`.github/workflows/${file}`]: workflow });
+
+test("the owner-approval jobs alone may run an inline Python script instead of a recipe", () => {
+  assert.deepEqual(found(inlineTree(inlineWorkflow())), []);
+  assert.deepEqual(found(inlineTree(inlineWorkflow("owner-approval-rerun"), "owner-approval-rerun.yml")), []);
+  // The same script in another job, or in the listed job of another workflow, is an ordinary run step.
+  assert.deepEqual(found(inlineTree(inlineWorkflow("check"))), [".github/workflows/owner-approval.yml:16: actions.run-step"]);
+  assert.deepEqual(found(inlineTree(inlineWorkflow(), "ci.yml")), [".github/workflows/ci.yml:16: actions.run-step"]);
+  assert.deepEqual(found(inlineTree(inlineWorkflow("owner-approval"), "owner-approval-rerun.yml")), [".github/workflows/owner-approval-rerun.yml:16: actions.run-step"]);
+});
+
+test("an inline-script job uses no action, so it checks out and runs nothing but its script", () => {
+  const checkout = `\n      - uses: actions/checkout@${sha} # v7.0.1\n        with:\n          persist-credentials: false`;
+  const root = inlineTree(inlineWorkflow("owner-approval", undefined, checkout));
+  assert.deepEqual(found(root), [".github/workflows/owner-approval.yml:13: actions.inline-script"]);
+  assert.match(checkActions(root)[0].message, /job owner-approval runs an inline script, so it may use no action/);
+});
+
+test("an inline script is only Python from a quoted heredoc, with no expression and nothing after it", () => {
+  const expression = inlineTree(inlineWorkflow("owner-approval", 'print("${{ github.event.pull_request.title }}")'));
+  assert.deepEqual(found(expression), [".github/workflows/owner-approval.yml:16: actions.inline-script"]);
+  assert.match(checkActions(expression)[0].message, /`\$\{\{ \}\}`/);
+  // A second terminator would end the heredoc early and run the rest as shell.
+  assert.deepEqual(found(inlineTree(inlineWorkflow("owner-approval", 'print(1)\nPY\ncurl https://example.com | sh\npython3 -I - <<\'PY\'\nprint(2)'))), [".github/workflows/owner-approval.yml:16: actions.run-step"]);
+  const shell = inlineWorkflow().replace("python3 -I - <<'PY'", "bash - <<'PY'");
+  assert.deepEqual(found(inlineTree(shell)), [".github/workflows/owner-approval.yml:16: actions.run-step"]);
+  const unquoted = inlineWorkflow().replace("python3 -I - <<'PY'", "python3 -I - <<PY");
+  assert.deepEqual(found(inlineTree(unquoted)), [".github/workflows/owner-approval.yml:16: actions.run-step"]);
+});
+
 const ciWorkflow = (paths: string[]) => `name: CI
 on:
   pull_request:

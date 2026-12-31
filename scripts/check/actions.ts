@@ -3,6 +3,9 @@
 // - every `run:` step is exactly `nix develop -c just <recipe>` (arguments allowed), so CI installs no tools and
 //   holds no test logic of its own. The one exception is the `required` job, which only collects the other jobs'
 //   results: its steps may run `exit 1` and nothing else, so it needs no checkout and no Nix.
+// - the jobs in `inlineScriptJobs` (the owner-approval check, which must check out nothing) may instead run an inline
+//   Python script, `python3 -I - <<'PY'` to the one `PY` line that ends it, with no `${{ }}` expression in it; such a
+//   job may use no action, so it checks out nothing and runs nothing but that script.
 // - a `run:` step sets no `env:` but the keys in `allowedRunEnv`, each only to the values allowed there (GH_TOKEN to
 //   the job's own token), and no `working-directory:`, either of which could point just or the shell somewhere else;
 // - no `env:` of the workflow or a job sets a variable that changes what the shell, just or the loader runs
@@ -32,6 +35,22 @@ export const workflowDir = ".github/workflows";
 
 /** The job whose steps may run `exit 1`: the aggregator the `main` ruleset requires (design 3a). */
 export const requiredJob = "required";
+
+/**
+ * Jobs, by workflow, that may run an inline Python script instead of a recipe (enforce-owner-approval design 3).
+ * The owner-approval decision runs on `pull_request_target` and must not check out the pull request, so it cannot
+ * reach the dev shell; its re-run job runs on reviews and does as little. Add no other job here.
+ */
+export const inlineScriptJobs = new Map<string, string>([
+  [`${workflowDir}/owner-approval.yml`, "owner-approval"],
+  [`${workflowDir}/owner-approval-rerun.yml`, "owner-approval-rerun"],
+]);
+
+/** An inline script: Python from a quoted heredoc, whose terminator is its last line and only there. */
+function isInlineScript(command: string): boolean {
+  const lines = command.split("\n");
+  return lines.length > 2 && lines[0] === "python3 -I - <<'PY'" && lines.at(-1) === "PY" && lines.filter((l) => l === "PY").length === 1;
+}
 
 /** The actions a workflow may use (owner/repo[/path]); each has no `run:` input of ours to hide commands in. */
 export const allowedActions = new Set([
@@ -121,6 +140,10 @@ function checkRun(file: string, where: string, job: string, run: Node): Problem[
   const command = run.kind === "scalar" ? run.value.trim() : "";
   if (run.kind === "scalar" && allowedRun.test(command)) return [];
   if (job === requiredJob && command === "exit 1") return [];
+  if (inlineScriptJobs.get(file) === job && isInlineScript(command)) {
+    if (!command.includes("${{")) return [];
+    return [{ file, line: run.line, rule: "actions.inline-script", message: `${where}: an inline script may hold no \`\${{ }}\` expression; read the event from GITHUB_EVENT_PATH` }];
+  }
   const shown = command.split("\n")[0] + (command.includes("\n") ? " ..." : "");
   const exception = job === requiredJob ? " or `exit 1`" : "";
   return [{
@@ -229,6 +252,7 @@ export function checkWorkflow(root: string, file: string): Problem[] {
     const jobUses = get(value, "uses");
     if (jobUses) problems.push(...checkUses(file, `job ${job}`, jobUses));
     const steps = get(value, "steps");
+    if (inlineScriptJobs.get(file) === job) problems.push(...checkInlineJob(file, job, value));
     if (!steps) continue;
     if (steps.kind !== "seq") {
       problems.push({ file, line: steps.line, rule: "actions.yaml", message: `job ${job}: write \`steps:\` as a block sequence` });
@@ -254,6 +278,18 @@ export function checkWorkflow(root: string, file: string): Problem[] {
     });
   }
   return problems;
+}
+
+/** An inline-script job uses no action, at the job or in a step (header). */
+function checkInlineJob(file: string, job: string, value: Node): Problem[] {
+  const steps = get(value, "steps");
+  const uses = [get(value, "uses"), ...(steps?.kind === "seq" ? steps.items.map((s) => get(s, "uses")) : [])];
+  return uses.flatMap((u) => (u ? [{
+    file,
+    line: u.line,
+    rule: "actions.inline-script",
+    message: `job ${job} runs an inline script, so it may use no action: it must check out and run nothing else`,
+  }] : []));
 }
 
 /** The jobs a `needs:` names: `[a, b]`, a block sequence or one name. */

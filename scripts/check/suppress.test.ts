@@ -13,6 +13,7 @@ const tsIgnore = "@ts-" + "ignore";
 const eslint = "eslint-" + "disable";
 const gitleaks = "gitleaks" + ":allow";
 const fmtSkip = "#[rustfmt" + "::skip]";
+const zizmor = "zizmor" + ": ignore[dangerous-triggers]";
 
 const found = (root: string) => checkMarkers(root).map((p) => `${p.file}:${p.line}: ${p.rule}`);
 
@@ -23,6 +24,7 @@ test("passes on markers that give a reason", () => {
     "c.toml": `token = "abc" # ${gitleaks} -- synthetic value for a test\n`,
     "d.ts": `// ${eslint} -- generated file\n`,
     "e.ts": `/* ${tsIgnore} older Node types lack this */\n`,
+    "f.yml": `on:\n  # ${zizmor} -- checks out nothing\n  pull_request_target:\n`,
   });
   assert.deepEqual(found(root), []);
 });
@@ -34,6 +36,7 @@ test("fails on markers without a reason and names the line", () => {
     "c.toml": `token = "abc" # ${gitleaks}\n`,
     "d.ts": `// ${eslint}-line no-console --   \n`,
     "e.ts": `/* ${tsIgnore} */\n`,
+    "f.yml": `on:\n  # ${zizmor}\n  pull_request_target:\n`,
   });
   assert.deepEqual(found(root), [
     "a.ts:2: suppress.reason",
@@ -41,6 +44,7 @@ test("fails on markers without a reason and names the line", () => {
     "c.toml:1: suppress.reason",
     "d.ts:1: suppress.reason",
     "e.ts:1: suppress.reason",
+    "f.yml:2: suppress.reason",
   ]);
 });
 
