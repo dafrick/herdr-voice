@@ -15,7 +15,7 @@ export const NEEDED_PROTOCOL = "1.0.0";
 /** Who the mod says it is in `hello`; Earful shows it to other clients as the owner of a dictation. */
 export const CLIENT_NAME = "herdr-voice";
 /** `version` in mod.json; a test keeps the two equal (a mod cannot read its own mod.json cheaply). */
-export const MOD_VERSION = "0.1.7";
+export const MOD_VERSION = "0.1.8";
 
 /** The events the mic follows; the popup follows only `state`. */
 export const TOPICS = [TOPIC.state, TOPIC.level, TOPIC.result];
@@ -255,6 +255,11 @@ export function dataHome(exec) {
 /** `$XDG_CONFIG_HOME`, or `~/.config` (`xdgHome`). */
 export function configHome(exec) {
   return xdgHome(exec, "XDG_CONFIG_HOME", ".config");
+}
+
+/** `$XDG_STATE_HOME`, or `~/.local/state` (`xdgHome`): Earful's log is in its `earful/` (add-service-log). */
+export function stateHome(exec) {
+  return xdgHome(exec, "XDG_STATE_HOME", ".local/state");
 }
 
 /** Where the mod's own install puts Earful: `$XDG_DATA_HOME/earful/bin/current/earful` (design 10). */

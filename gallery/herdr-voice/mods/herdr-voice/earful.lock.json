@@ -1,14 +1,14 @@
 {
-  "version": "0.1.2",
-  "protocol": "1.4.1",
+  "version": "0.2.0",
+  "protocol": "1.5.0",
   "assets": {
     "linux-x86_64": {
-      "url": "https://github.com/dafrick/herdr-voice/releases/download/earful-v0.1.2/earful-0.1.2-linux-x86_64.tar.gz",
-      "sha256": "2a0f780aab8495db71127a3ffa438eb5d5a3a9bb2fe3d3be98db4012c40a876a"
+      "url": "https://github.com/dafrick/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz",
+      "sha256": "fb3844e1eda7cf1e3d056e6a9960b8f3c6e04686715b0bf2b4ad3ecd92b58627"
     },
     "linux-aarch64": {
-      "url": "https://github.com/dafrick/herdr-voice/releases/download/earful-v0.1.2/earful-0.1.2-linux-aarch64.tar.gz",
-      "sha256": "811c870731870456587209a5f87b65b6ec67f95ddddd40287043872b582dd7cb"
+      "url": "https://github.com/dafrick/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-aarch64.tar.gz",
+      "sha256": "b93879cc2c56931b0511f9658a2801b3f23c9c4d736e4407e09ca0b7e527a193"
     }
   }
 }

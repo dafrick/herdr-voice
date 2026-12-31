@@ -1,7 +1,7 @@
 // The popup's settings as plain data (herdr-app-ui spec "Result and settings popup", design 22): the language and
 // model lists, what counts as unsaved, and what a button says after it worked. No herdr or gpui calls here, so its
 // tests run in Node (tests/unit/settings.test.ts).
-import { ERROR } from "./known.js";
+import { ERROR, NOTE } from "./known.js";
 
 /**
  * The languages Whisper knows that have an ISO 639-1 code, by the code Earful takes (`config.language`; whisper.cpp
@@ -207,6 +207,37 @@ export const BACKEND_CHOICES = [
   { value: "cpu", label: "CPU" },
   { value: "gpu", label: "GPU" },
 ];
+
+/**
+ * What the popup says under the last result after the GPU engine crashed (isolate-speech-engine design 9): Earful
+ * saved `backend = "cpu"` and runs on the CPU until the person changes "Run on".
+ */
+export const GPU_FALLBACK = "The GPU engine crashed, so Earful now runs on the CPU. You can switch back under Run on.";
+
+/** Whether `outcome` carries the `gpu_fallback` note and is not the one already handled (`handled`, its id). */
+export function fellBack(outcome, handled) {
+  if (!outcome || outcome.id === handled) return false;
+  return (outcome.notes ?? []).some((n) => n.code === NOTE.gpu_fallback);
+}
+
+/**
+ * The settings after the GPU fallback: `fresh`, Earful's own (`config.get`), and "Run on" as `fresh` says unless the
+ * person had picked another choice in the popup (`choice` differs from `config`, the settings it showed).
+ */
+export function afterGpuFallback({ config, choice, fresh }) {
+  const picked = typeof choice === "string" && choice !== config?.backend;
+  return { config: fresh, choice: picked ? choice : fresh?.backend ?? choice };
+}
+
+/**
+ * The `backend` a Save sends: only one the person changed in the popup (`choice` differs from `config`, the settings
+ * Earful last returned), so a popup opened before a GPU crash never writes the old choice over Earful's `cpu`
+ * (task 4.8). None without GPU support (`choosable`).
+ */
+export function backendToSave({ choosable, choice, config }) {
+  if (!choosable || !config || typeof choice !== "string") return undefined;
+  return choice !== config.backend ? choice : undefined;
+}
 
 /** What "Run on" shows for an Earful without GPU support (Nix and development builds): no choice to make. */
 export const NO_GPU_SUPPORT = "CPU (this Earful has no GPU support)";

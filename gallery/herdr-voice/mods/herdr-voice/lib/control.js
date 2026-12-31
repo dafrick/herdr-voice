@@ -7,6 +7,7 @@
 // end with a timer, or, in journeys, holds them until the journey releases them.
 
 import { NEED, NOTE, OUTCOME, STATE } from "./known.js";
+import { CONNECTION_CLOSED } from "./rpc.js";
 
 /** How long timed forms stay, in ms (spec: check about 2 s, Discarded about 1.5 s, notes about 6 s). */
 /** What the control says while a finish or cancel waits for the mic's connection to be made again (#69 review). */
@@ -84,6 +85,14 @@ export function targetOf(terminal) {
 export function outcomeForm(outcome, device) {
   const code = outcome?.code;
   const notes = (outcome?.notes ?? []).map((n) => n.code);
+  // isolate-speech-engine design 9: the GPU engine crashed and Earful moved to the CPU, which "Run on" can undo. Said
+  // on the outcome that carries it, before the others, unless the dictation failed (that comes first; the popup
+  // explains the switch).
+  const failed = typeof code !== "string" || code.startsWith("error_") || !Object.values(OUTCOME).includes(code);
+  if (notes.includes(NOTE.gpu_fallback) && !failed && code !== OUTCOME.cancelled) {
+    const delivered = code === OUTCOME.inserted || code === OUTCOME.returned || code === OUTCOME.copied;
+    return { kind: "note", level: "warning", text: "GPU crashed · now on CPU", action: { label: "Settings", command: "settings" }, ...(delivered ? { delivered: true } : {}) };
+  }
   switch (code) {
     case OUTCOME.inserted:
     case OUTCOME.returned:
@@ -119,10 +128,50 @@ export function outcomeForm(outcome, device) {
         badge: "error",
       };
     case OUTCOME.error_model:
-      return { kind: "note", level: "error", text: "Couldn't transcribe", action: { label: "Show", command: "show" }, badge: "error" };
+      return { kind: "note", level: "error", text: "Couldn't transcribe", action: { label: "Show", command: "show" }, badge: "error", failure: failureText("Couldn't transcribe", outcome.detail) };
     default:
-      return { kind: "note", level: "error", text: "Dictation failed", action: { label: "Show", command: "show" }, badge: "error" };
+      return { kind: "note", level: "error", text: "Dictation failed", action: { label: "Show", command: "show" }, badge: "error", failure: failureText("Dictation failed", outcome.detail) };
   }
+}
+
+/** The most of Earful's detail the popup shows, so its buttons stay in view. */
+const FAILURE_MAX = 300;
+
+/** Characters that hide or reorder text (bidi controls, zero-width marks, soft hyphen, BOM): never shown. */
+const HIDDEN = /[\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+
+/**
+ * What Show puts in the popup for a failure (#243, isolate-speech-engine design 10a): the note's words, and Earful's
+ * detail as one sentence on one line, or that Earful gave no reason.
+ */
+export function failureText(what, detail) {
+  const line =
+    typeof detail === "string"
+      ? detail
+          .replace(/[\r\n\t]+/g, " ")
+          .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+          .replace(HIDDEN, "")
+          .trim()
+      : "";
+  if (!line) return { title: what, detail: "Earful gave no reason." };
+  let sentence = line[0].toUpperCase() + line.slice(1);
+  if (!/[.!?]$/.test(sentence)) sentence = `${sentence}.`;
+  if (sentence.length > FAILURE_MAX) sentence = `${[...sentence].slice(0, FAILURE_MAX - 1).join("").trimEnd()}…`;
+  return { title: what, detail: sentence };
+}
+
+/**
+ * What Show puts in the popup when dictation could not start: Earful's detail, or what happened in plain words.
+ * Never the mod's own error text, which is written for developers.
+ */
+export function startFailure(e) {
+  const title = "Couldn't start dictation";
+  const detail = e?.data?.detail;
+  if (typeof detail === "string" && detail.trim()) return failureText(title, detail);
+  if (e?.name === "TimeoutError") return { title, detail: "Earful didn't answer." };
+  if (e?.name === "EarfulError" && e.code === CONNECTION_CLOSED) return { title, detail: "The connection to Earful closed." };
+  if (e?.name === "ConnectError") return { title, detail: "Couldn't reach Earful." };
+  return { title, detail: "Earful gave no reason." };
 }
 
 /**

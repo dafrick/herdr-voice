@@ -16,7 +16,7 @@ import { Reconnects, connectEarful, dataHome, helloTime, loadSettings, reconnect
 import { JOURNEY } from "./lib/journey.js";
 import { EarfulUpdate, lockPath, parseLock, stopService, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
-import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
+import { ERROR, EVENT, NOTE, OUTCOME, REASON, TOPIC } from "./lib/known.js";
 import { NOTICE, PlacementError, micIn, placeMic } from "./lib/placement.js";
 import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
@@ -27,7 +27,7 @@ import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, popupLease, po
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
-import { BACKEND_CHOICES, NO_GPU_SUPPORT, gpuSupport, FLASH_MS, FOOTER_MS, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges, withClear } from "./lib/settings.js";
+import { BACKEND_CHOICES, GPU_FALLBACK, NO_GPU_SUPPORT, afterGpuFallback, backendToSave, fellBack, gpuSupport, FLASH_MS, FOOTER_MS, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges, withClear } from "./lib/settings.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -39,6 +39,9 @@ const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
 /** `downloadSentOn` while the download pickModel asked for waits for a connection to go out on. */
 const UNSENT = Symbol("unsent");
 
+/** The heading over what went wrong, when the popup was opened from a failure's Show (#243). */
+const FAILURE_HEADING = "What went wrong";
+
 const UNCONFIRMED = {
   save: "Couldn't confirm the save: check the settings and try again",
   insert: "Couldn't confirm the insert: check the pane before you insert again",
@@ -46,6 +49,13 @@ const UNCONFIRMED = {
 
 /** Why the last result was not inserted, for the popup (ADR 0012: the reason is shown on request). */
 export function outcomeNote(outcome) {
+  const gpu = (outcome?.notes ?? []).some((n) => n.code === NOTE.gpu_fallback) ? GPU_FALLBACK : null;
+  const other = deliveryNote(outcome);
+  return other && gpu ? `${other}. ${gpu}` : (other ?? gpu);
+}
+
+/** Why the last result was not inserted, if it was not. */
+function deliveryNote(outcome) {
   const why = {
     [REASON.target_gone]: "its pane had closed",
     [REASON.insert_failed]: "the paste failed",
@@ -75,6 +85,8 @@ export class Popup {
     const rerun = fromPalette && shared(SETUP_DONE_KEY) === true;
     this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice", holdId: p.hold ?? null, rerun }) : null;
     this.result = null;
+    // What went wrong in the dictation whose Show opened the popup (#243): the note's words and Earful's detail.
+    this.failure = typeof p.failure?.title === "string" && typeof p.failure?.detail === "string" ? { title: p.failure.title, detail: p.failure.detail } : null;
     this.config = null;
     this.devices = [];
     // The connection to Earful, and the microphone list with a live level per device while it is open (spec
@@ -116,6 +128,8 @@ export class Popup {
     this.backends = null;
     /** After a Save that changed `backend`: "restarting" while Earful restarts, "pending" while it waits to. */
     this.backendStep = null;
+    /** The outcome whose `gpu_fallback` note the popup has acted on (afterGpuFallback). */
+    this.fallbackSeen = null;
     /** The protocol the connected Earful reported in `hello`. */
     this.protocol = null;
     this.languageCode = "auto";
@@ -925,6 +939,11 @@ export class Popup {
           cx.spawn(async (cx) => {
             client.on(EVENT["event.state"], (state) => {
               this.sessions = state?.sessions ?? [];
+              // Earful moved to the CPU and saved it: the settings shown are read again (task 4.8).
+              if (fellBack(state?.last_outcome, this.fallbackSeen)) {
+                this.fallbackSeen = state.last_outcome.id;
+                cx.spawn(async (cx) => this.afterGpuFallback(client, cx));
+              }
               cx.notify();
             });
             client.on(EVENT["event.models"], (progress) => {
@@ -972,6 +991,8 @@ export class Popup {
         throw e;
       });
       this.sessions = state?.sessions ?? [];
+      // Settings read now already hold what an earlier GPU fallback saved.
+      this.fallbackSeen = state?.last_outcome?.id ?? null;
       this.result = result;
       this.devices = devices;
       this.models = models;
@@ -1158,6 +1179,25 @@ export class Popup {
     }
   }
 
+  /**
+   * After an outcome with `gpu_fallback`: Earful runs on the CPU and saved `backend = "cpu"`, so the popup reads the
+   * settings again and shows it, keeping a "Run on" the person picked and has not saved, and the last result with
+   * its note (isolate-speech-engine design 9).
+   */
+  async afterGpuFallback(client, cx) {
+    try {
+      const [fresh, result] = await Promise.all([client.call("config.get", {}), client.call("result.last", {}).catch(() => this.result)]);
+      const next = afterGpuFallback({ config: this.config, choice: this.backendChoice, fresh });
+      this.config = next.config;
+      this.backendChoice = next.choice;
+      this.running = "cpu";
+      if (result) this.result = result;
+    } catch (e) {
+      console.error(`herdr-voice: couldn't read the settings after the GPU fallback: ${e?.message ?? e}`);
+    }
+    cx.notify();
+  }
+
   setConfig(config) {
     this.config = config;
     this.device = config.device;
@@ -1240,8 +1280,9 @@ export class Popup {
     };
     if (Number.isFinite(limit) && limit > 0) patch.limit_s = Math.round(limit);
     if (this.clearShown()) patch.clipboard_clear_s = this.clearS;
-    if (this.backendChoosable()) patch.backend = this.backendChoice;
-    const backendBefore = this.backendChoosable() ? this.config?.backend : undefined;
+    const backend = backendToSave({ choosable: this.backendChoosable(), choice: this.backendChoice, config: this.config });
+    if (backend !== undefined) patch.backend = backend;
+    const backendBefore = backend !== undefined ? this.config?.backend : undefined;
     let saved = false;
     try {
       // A connection that closed under Save is made again, and Save runs again only if it was never sent: one sent
@@ -1274,6 +1315,7 @@ export class Popup {
       : [
           "Run setup again",
           ...(this.offer() ? [this.offer().text, this.offer().action] : []),
+          ...(this.failure ? [FAILURE_HEADING, this.failure.title, this.failure.detail] : []),
           this.result ? `result:${this.result.text}` : "no result",
           ...(this.result
             ? [["copy", "Copy"], ["copy-raw", "Copy without replacements"], ["insert", "Insert again"], ["clear", "Clear"]].map(([id, label]) => buttonLabel(id, label, this.flashed, this.savedClear()))
@@ -1549,7 +1591,17 @@ export class Popup {
           .when(Boolean(offer.action), (el) => el.child(button("hv-update", offer.action, (cx) => this.run(cx, (cx) => this.updateEarful(cx)), { key: "U" }))),
       );
     }
-    body.child(heading("Last result"));
+    // A failure has its own section, so an older result and its buttons don't read as belonging to it (#247 review).
+    if (this.failure) {
+      body.child(heading(FAILURE_HEADING)).child(
+        v_flex()
+          .id("hv-failure")
+          .gap(2)
+          .child(div().text_size(12.5).text_color(t.blocked).child(this.failure.title))
+          .child(div().max_h(72).overflow_y_scrollbar().text_size(11.5).whitespace_normal().text_color(t.dim).child(this.failure.detail)),
+      );
+    }
+    if (this.result || !this.failure) body.child(heading("Last result"));
     if (this.result) {
       body
         .child(div().max_h(96).overflow_y_scrollbar().p(8).rounded(7).bg(t.raised).text_size(12.5).whitespace_normal().child(this.result.text))
@@ -1564,7 +1616,7 @@ export class Popup {
             .child(button("hv-insert", buttonLabel("insert", "Insert again", this.flashed), (cx) => this.run(cx, (cx) => this.act(cx, "insert"))))
             .child(button("hv-clear", "Clear", (cx) => this.run(cx, (cx) => this.act(cx, "clear")))),
         );
-    } else {
+    } else if (!this.failure) {
       body.child(div().text_size(12.5).text_color(t.muted).child(this.link.client ? "Nothing dictated yet" : this.message?.retry ? "Not connected to Earful" : "Loading…"));
     }
 
