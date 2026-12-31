@@ -3,6 +3,71 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## 0.1.8
+
+A release of herdr-voice that installs Earful 0.2.0, so a speech engine crash costs only one dictation, and that
+says what went wrong when a dictation fails.
+
+### Changes since 0.1.7
+
+- Setup installs Earful 0.2.0. Dictation keeps working after the speech engine crashes or hangs: you lose only that
+  one dictation, and the next one starts fresh. Your recordings and files are better protected, as the speech
+  engine runs locked down, and Earful keeps a small log of why something failed, without anything you said.
+- Show after a failed dictation says what went wrong: the popup opens with a "What went wrong" section that names
+  the failure and what you can do, instead of an empty or old result. When dictation can't start, it says why, such
+  as "Earful didn't answer."
+- If the speech engine crashes on the graphics card, the mic says "GPU crashed · now on CPU" and offers Settings,
+  where "Run on" shows the CPU and you can switch back. Saving the settings never puts the graphics card back by
+  itself.
+- Setup refuses a broken Earful download and asks you to run it again, instead of failing later. When this system
+  can't run Earful's speech engine (no seccomp, for example), setup says so and what is missing, and leaves your
+  Earful as it was.
+- Uninstall asks "Also delete Earful, its speech models and its log?", and deletes Earful's log too when you say
+  yes.
+- If setup installed an older Earful for you, setup and the settings say "Earful 0.2.0 is available" and offer
+  "Update Earful". Dictation keeps working with the older Earful until you update. An `earful` on your PATH (one you
+  installed with Nix, for example) is yours to update; the mod uses it as it is.
+
+### What you need
+
+- herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
+- Earful, the local dictation service: setup installs 0.2.0 for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that; the crash protection, the
+  log and the GPU crash notice need 0.2.0.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
+  (`libasound.so.2`) and seccomp, which every mainstream Linux distribution has. macOS and Windows are not
+  supported yet.
+
+### Install
+
+```sh
+curl -fsSL https://github.com/dafrick/herdr-voice/releases/download/herdr-voice-v0.1.8/install.sh | sh
+```
+
+Or by hand:
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: setup". Another Herdr home,
+NixOS and uninstalling: [Install](https://github.com/dafrick/herdr-voice/blob/herdr-voice-v0.1.8/README.md#install)
+in the README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice \
+  --signer-workflow dafrick/herdr-voice/.github/workflows/herdr-voice-release.yml \
+  --source-ref refs/tags/herdr-voice-v0.1.8 && echo verified
+```
+
 ## 0.1.7
 
 A release of herdr-voice that installs Earful 0.1.2, so dictated text always arrives as one line, and that tightens
