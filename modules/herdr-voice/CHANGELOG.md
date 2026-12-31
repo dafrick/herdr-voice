@@ -19,13 +19,13 @@ says what went wrong when a dictation fails.
 - If the speech engine crashes on the graphics card, the mic says "GPU crashed · now on CPU" and offers Settings,
   where "Run on" shows the CPU and you can switch back. Saving the settings never puts the graphics card back by
   itself.
-- Setup refuses a broken Earful download and asks you to run it again, instead of failing later. When this system
-  can't run Earful's speech engine (no seccomp, for example), setup says so and what is missing, and leaves your
-  Earful as it was.
+- Setup also checks Earful's speech engine after unpacking: if a file of it is missing or changed, it installs
+  nothing and asks you to run setup again. When this system can't run Earful's speech engine (no seccomp, for
+  example), setup says so and what is missing, and leaves your Earful as it was.
 - Uninstall asks "Also delete Earful, its speech models and its log?", and deletes Earful's log too when you say
   yes.
-- If setup installed an older Earful for you, setup and the settings say "Earful 0.2.0 is available" and offer
-  "Update Earful". Dictation keeps working with the older Earful until you update. An `earful` on your PATH (one you
+- When you update from 0.1.7, setup and the settings say "Earful 0.2.0 is available" and offer "Update Earful".
+  Dictation keeps working with the older Earful until you update. An `earful` on your PATH (one you
   installed with Nix, for example) is yours to update; the mod uses it as it is.
 
 ### What you need
