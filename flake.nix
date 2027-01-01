@@ -10,7 +10,7 @@
     };
     # Our CLI checker (ADR 0004), a repo of its own. A new version can add rules, so it is pinned and moved on purpose.
     clerical = {
-      url = "github:dafrick/clerical/a8c21ff1ed4573c745a90e15b2bcda39240b6e8c";
+      url = "github:dafrick/clerical/ac3dd6d66595dbc96323123eaa66c793b15e62e2";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.rust-overlay.follows = "rust-overlay";
     };
