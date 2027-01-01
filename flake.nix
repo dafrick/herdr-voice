@@ -1,5 +1,5 @@
 {
-  description = "herdr-voice: Earful, the herdr-voice mod and clerical, built and checked in one environment (ADR 0019)";
+  description = "herdr-voice: Earful and the herdr-voice mod, built and checked in one environment (ADR 0019)";
 
   inputs = {
     # Stable channel; Dependabot's `nix` ecosystem proposes newer inputs weekly (design 1, 2b).
@@ -8,6 +8,12 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Our CLI checker (ADR 0004), a repo of its own. A new version can add rules, so it is pinned and moved on purpose.
+    clerical = {
+      url = "github:dafrick/clerical/a8c21ff1ed4573c745a90e15b2bcda39240b6e8c";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.rust-overlay.follows = "rust-overlay";
+    };
   };
 
   outputs =
@@ -15,6 +21,7 @@
       self,
       nixpkgs,
       rust-overlay,
+      clerical,
     }:
     let
       lib = nixpkgs.lib;
@@ -56,6 +63,7 @@
         default = pkgs.callPackage ./nix/shell.nix {
           rustToolchain = rustToolchainFor pkgs;
           herdr = self.packages.${pkgs.stdenv.hostPlatform.system};
+          clerical = clerical.packages.${pkgs.stdenv.hostPlatform.system}.default;
         };
       });
 

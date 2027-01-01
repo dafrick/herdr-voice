@@ -28,7 +28,6 @@ updates:
   - package-ecosystem: cargo
     directories:
       - /modules/earful
-      - /modules/clerical
     schedule:
       interval: weekly
     cooldown:

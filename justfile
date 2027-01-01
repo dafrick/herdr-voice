@@ -2,7 +2,6 @@
 # Recipes run from the repo root. Each module's recipes are in modules/<module>/justfile, imported below;
 # `module-check` fails when a module's justfile is not imported here.
 
-import 'modules/clerical/justfile'
 import 'modules/earful/justfile'
 import 'modules/herdr-voice/justfile'
 
@@ -13,7 +12,7 @@ help:
 
 # Run every test: each module's and the repo scripts'
 [group('dev')]
-test: earful-test clerical-test herdr-voice-test script-test
+test: earful-test herdr-voice-test script-test
 
 # Run the tests of the repo scripts in scripts/; a run that leaves a process running or anything in its TMPDIR fails (#158, #219)
 [group('dev')]
@@ -241,17 +240,16 @@ gallery-gen version:
 lock-check:
     node scripts/check/lock.ts
 
-# Run clerical, our CLI checker, against our CLIs (ADR 0004): clerical itself, then earful with private XDG folders in .dev/
+# Run clerical, our CLI checker (github.com/dafrick/clerical, a flake input), against the earful CLI, with private XDG folders in .dev/ (ADR 0004)
 [group('check')]
-cli-check: clerical-build earful-build
+cli-check: earful-build
     #!/usr/bin/env bash
     set -euo pipefail
-    modules/clerical/target/debug/clerical check --config modules/clerical/clerical.toml -- modules/clerical/target/debug/clerical
     dev="$PWD/.dev/cli-check"
     rm -rf "$dev" && mkdir -p "$dev/run" "$dev/home" "$dev/config" "$dev/data" && chmod 700 "$dev/run"
     export HOME="$dev/home" XDG_RUNTIME_DIR="$dev/run" XDG_CONFIG_HOME="$dev/config" XDG_DATA_HOME="$dev/data"
     export PATH="$PWD/modules/earful/target/debug:$PATH"
-    modules/clerical/target/debug/clerical check --config modules/earful/clerical.toml -- modules/earful/target/debug/earful
+    clerical check --config modules/earful/clerical.toml -- modules/earful/target/debug/earful
 
 # Check that the builds `just test` made linked the AWS-LC bundled in aws-lc-sys, not a system one
 [group('check')]

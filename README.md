@@ -153,5 +153,5 @@ With Herdr App closed:
 - Changing the code: [CONTRIBUTING.md](CONTRIBUTING.md). How the pieces fit:
   [`docs/architecture.md`](docs/architecture.md). Specs and planned changes: [`openspec/`](openspec/).
 - Reporting a security problem: [SECURITY.md](SECURITY.md).
-- [clerical](modules/clerical/README.md) checks a command-line tool against the clig.dev guidelines and the AXI
-  principles. We use it on `earful`; it depends on nothing else here.
+- [clerical](https://github.com/dafrick/clerical) checks the `earful` command against the clig.dev guidelines and the
+  AXI principles. It began here and is now a project of its own.

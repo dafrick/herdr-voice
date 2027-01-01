@@ -6,7 +6,7 @@ Please report vulnerabilities privately, through GitHub's private vulnerability 
 **Security** tab and choose **Report a vulnerability**. Do not open a public issue, pull request or discussion
 about it.
 
-Say what is affected (Earful, the herdr-voice mod or clerical, and the version), how to reproduce it, and what an
+Say what is affected (Earful or the herdr-voice mod, and the version), how to reproduce it, and what an
 attacker could do with it. Do not include real recordings or transcripts; use synthetic audio and text.
 
 We will confirm we got your report, keep you updated while we work on a fix, and credit you when the fix is

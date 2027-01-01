@@ -4,7 +4,7 @@ about: Suggest a change in behaviour
 labels: enhancement
 ---
 
-**Module:** Earful / herdr-voice mod / clerical / repo tooling
+**Module:** Earful / herdr-voice mod / repo tooling
 
 ## The problem
 

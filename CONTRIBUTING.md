@@ -119,7 +119,7 @@ macOS and Windows, run them in the dev container.
 
 - Rust through rustup, which reads the version from `rust-toolchain.toml`, with `rustfmt` and `clippy`;
 - Node 24 or later, `just`, and OpenSpec (`npm install -g @fission-ai/openspec`);
-- for the checks: pnpm, cargo-deny, cargo-vet, gitleaks and lefthook;
+- for the checks: pnpm, cargo-deny, cargo-vet, gitleaks, lefthook and [clerical](https://github.com/dafrick/clerical);
 - for Earful: clang, cmake, pkg-config and the ALSA headers (`libasound2-dev` on Debian and Ubuntu,
   `alsa-lib-devel` on Fedora).
 

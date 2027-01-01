@@ -44,7 +44,7 @@ export const runsNothing = [
   // Docs and plans. Root docs/ only, so a module's docs/demo.gif is not on the list.
   "**/*.md", "docs/**", "openspec/**", "LICENSE", "**/CODEOWNERS",
   // Other modules and tools the journeys do not use.
-  "modules/clerical/**", "scripts/check/**", "scripts/adr.ts", "scripts/release*.ts", "scripts/notices*.ts",
+  "scripts/check/**", "scripts/adr.ts", "scripts/release*.ts", "scripts/notices*.ts",
   "scripts/protocol-needs*.ts", "scripts/model-cache.ts",
   // Tests that are not journeys (a `*.test.ts` in a journeys folder is not on the list: see `isTestOutsideJourneys`).
   "modules/*/tests/unit/**", "modules/earful/tests/**", "modules/earful/crates/*/tests/**", "**/tests.rs",
