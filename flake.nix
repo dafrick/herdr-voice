@@ -63,7 +63,10 @@
         default = pkgs.callPackage ./nix/shell.nix {
           rustToolchain = rustToolchainFor pkgs;
           herdr = self.packages.${pkgs.stdenv.hostPlatform.system};
-          clerical = clerical.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          # Built here, as no cache has it; its own CI runs its tests.
+          clerical = clerical.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs {
+            doCheck = false;
+          };
         };
       });
 

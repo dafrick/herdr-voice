@@ -12,9 +12,9 @@ full suite.
 - **THEN** the hook runs only the text checks, and no Rust build, test or journey
 
 #### Scenario: A change in one Rust module
-- **GIVEN** a branch that changes a file in `modules/clerical/src/`
+- **GIVEN** a branch that changes a file in `modules/earful/crates/`
 - **WHEN** it is pushed
-- **THEN** the hook runs rustfmt, clippy and the tests of clerical only, and the text checks
+- **THEN** the hook runs rustfmt, clippy and the tests of Earful only, and the text checks
 
 ### Requirement: Quick check fails safe
 `just quick-check` SHALL run every check of `just check` but the journeys when a changed path matches no rule, when

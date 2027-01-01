@@ -20,6 +20,11 @@ test("listModules returns every folder directly in modules/", () => {
   assert.deepEqual(listModules(root), ["a", "b"]);
 });
 
+test("what git leaves of a removed module, its build output, is not a module", () => {
+  const root = makeTree({ "modules/a/README.md": "", "modules/gone/target/debug/x": "" });
+  assert.deepEqual(listModules(root), ["a"]);
+});
+
 test("walkFiles skips .git, target and node_modules", () => {
   const root = makeTree({ "a.txt": "", ".git/HEAD": "", "m/target/x": "", "m/node_modules/y": "", "m/src/z": "" });
   assert.deepEqual(walkFiles(root), ["a.txt", "m/src/z"]);

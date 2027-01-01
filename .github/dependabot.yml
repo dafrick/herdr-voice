@@ -36,7 +36,8 @@ updates:
       cargo:
         update-types: [minor, patch]
 
-  # flake.lock: one pull request moving every flake input to its newest commit (version updates only).
+  # flake.lock: one pull request moving every flake input to its newest commit (version updates only), but
+  # clerical: flake.nix pins its version, which is moved by hand.
   - package-ecosystem: nix
     directory: /
     schedule:
