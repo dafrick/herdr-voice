@@ -23,3 +23,24 @@
   for journeys not yet written. When you write a journey as a test, compare its storyboard (from `just
   journey-run`, or the pull request's `storyboards` artifact) with the board, raise any difference, and then
   remove the board. Remove this item when no boards are left. The canvas is private; ask the owner for access.
+
+## Working alongside other agents
+
+- Work in your own clone or git worktree; never change another agent's. Run everything inside `nix develop`, since
+  the git hooks only run there, and commit with `TZ=UTC`.
+- Test first: write the failing test, then the code.
+- Push only when the pull request is ready for review, after the local check passes. Don't push or rebase again
+  while its CI or a review is running unless asked.
+- Leave merging, tagging, GitHub settings and other people's pull requests to whoever coordinates the work. Never
+  merge with `--admin`.
+- The owner's files are listed in [`.github/CODEOWNERS`](.github/CODEOWNERS) and need the owner's approval. Change
+  them only when your task says so. A new crate dependency needs an audit the owner approves (ADR 0005): stop and ask
+  before adding one.
+- This repo is public. Never write the details of a security bug that upstream hasn't fixed yet; name it only as
+  the audit report on `main` does.
+- Pull request titles and bodies in plain words. Say which tasks and issues they close, with `Closes #N` only when
+  the work is fully done.
+- On a shared machine, keep heavy builds and test runs few; wait when the load is high. Before you finish, stop
+  every process you started (test `herdr-core`, `earful serve`, browsers, Xvfb), and never stop one you didn't.
+- When you hand back, report the pull request, its head commit, what changed, the tests you added, the local check
+  and CI status, and anything the owner must decide.
