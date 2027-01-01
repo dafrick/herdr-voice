@@ -5,6 +5,7 @@
   mkShell,
   rustToolchain,
   herdr,
+  clerical,
   rustPlatform,
   cmake,
   pkg-config,
@@ -84,6 +85,8 @@ mkShell {
     zizmor
     lefthook
     openspec
+    # Checks the earful CLI (`just cli-check`).
+    clerical
     git
     ffmpeg
     uv

@@ -1,5 +1,29 @@
 {
   "nodes": {
+    "clerical": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": [
+          "rust-overlay"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798842795,
+        "narHash": "sha256-uPXUn+x6PbJRF3QkYBgu5mf9UN8x501lnos7josZ8E8=",
+        "owner": "dafrick",
+        "repo": "clerical",
+        "rev": "a8c21ff1ed4573c745a90e15b2bcda39240b6e8c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "dafrick",
+        "repo": "clerical",
+        "rev": "a8c21ff1ed4573c745a90e15b2bcda39240b6e8c",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1797243615,
@@ -18,6 +42,7 @@
     },
     "root": {
       "inputs": {
+        "clerical": "clerical",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }

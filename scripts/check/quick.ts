@@ -171,7 +171,7 @@ export function localSteps(order: string[]): Plan["steps"] {
 }
 
 /**
- * The plan for the changed paths. Module arguments of the same recipe are merged (`lint-check clerical earful`), and
+ * The plan for the changed paths. Module arguments of the same recipe are merged (`lint-check another earful`), and
  * a recipe asked for without arguments runs for every module. No changed path at all runs every check: quick-check
  * never runs less because it found nothing.
  */

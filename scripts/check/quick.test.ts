@@ -21,13 +21,14 @@ import type { Node } from "../lib/yaml.ts";
 
 /** An order of `just check`, `test` expanded, without timing-check, to show that a step missing from it is left out. */
 const order = [
-  "fmt-check", "lint-check", "earful-test", "clerical-test", "herdr-voice-test", "script-test", "aws-lc-check",
+  "fmt-check", "lint-check", "earful-test", "another-test", "herdr-voice-test", "script-test", "aws-lc-check",
   "script-type-check", "schema-check", "client-check", "compat-check", "protocol-needs-check", "cli-check",
   "lock-check", "spec-check", "adr-check", "docs-check", "module-check", "mod-protocol-check", "mod-check",
   "mod-call-check", "journey-check", "just-check", "deps-check", "vet-check", "secrets-check", "suppress-check",
   "actions-check", "release-features-check", "notices-check",
 ];
-const rust = ["clerical", "earful"];
+/** Earful and a made-up second Rust module, so that merging steps across modules is tested. */
+const rust = ["another", "earful"];
 const ctx: Context = {
   order,
   rustModules: rust,
@@ -57,8 +58,8 @@ test("docs, plans and records run only the text checks", () => {
 
 test("the text checks leave clippy out of suppress-check: lint-check runs the same lints for each changed Rust module", () => {
   assert.ok(steps(["README.md"]).includes("suppress-check --markers-only"));
-  assert.ok(rustModuleSteps("clerical").includes("lint-check clerical"));
-  assert.ok(steps(["modules/clerical/src/main.rs"]).includes("suppress-check --markers-only"));
+  assert.ok(rustModuleSteps("another").includes("lint-check another"));
+  assert.ok(steps(["modules/another/src/main.rs"]).includes("suppress-check --markers-only"));
 });
 
 test("no changed file at all runs every check, never nothing", () => {
@@ -93,7 +94,7 @@ test("a justfile change runs just-check, the checks that read the justfile, and 
   const withJust = { ...ctx, justfile: { steps: ["earful-test"] } };
   const s = plan(["justfile", "modules/earful/justfile"], withJust).steps.map((x) => x.step);
   for (const step of ["just-check", "adr-check", "module-check", "actions-check", "earful-test"]) assert.ok(s.includes(step), `${step} missing from ${s.join(", ")}`);
-  for (const never of ["clerical-test", "fmt-check", "journey-check"]) assert.ok(!s.some((x) => x.startsWith(never)), never);
+  for (const never of ["another-test", "fmt-check", "journey-check"]) assert.ok(!s.some((x) => x.startsWith(never)), never);
   assert.equal(plan(["justfile"], { ...ctx, justfile: { full: "the check recipe changed" } }).full, "justfile changed, and the check recipe changed");
   // Nobody read the justfile's change: every check.
   assert.equal(full("justfile"), "justfile changed");
@@ -127,17 +128,17 @@ test("a script no check uses runs only the script tests", () => {
 test("a Rust file runs fmt, clippy and the tests of its module only, never journeys or model tests", () => {
   const s = steps(["modules/earful/crates/earful/src/session/mod.rs"]);
   assert.deepEqual(s.slice(0, 4), ["fmt-check earful", "lint-check earful", "earful-test", "aws-lc-check"]);
-  for (const never of ["clerical-test", "herdr-voice-test", "script-test", "journey-check", "model-test", "fmt-check", "lint-check"]) {
+  for (const never of ["another-test", "herdr-voice-test", "script-test", "journey-check", "model-test", "fmt-check", "lint-check"]) {
     assert.ok(!s.includes(never), `${never} in ${s.join(", ")}`);
   }
-  const c = steps(["modules/clerical/src/main.rs"]);
-  assert.deepEqual(c.slice(0, 3), ["fmt-check clerical", "lint-check clerical", "clerical-test"]);
+  const c = steps(["modules/another/src/main.rs"]);
+  assert.deepEqual(c.slice(0, 3), ["fmt-check another", "lint-check another", "another-test"]);
   assert.ok(!c.includes("aws-lc-check"));
 });
 
 test("two modules merge into one step per recipe, in the order of just check", () => {
-  const s = steps(["modules/earful/crates/earful/src/lib.rs", "modules/clerical/src/main.rs"]);
-  assert.deepEqual(s.slice(0, 4), ["fmt-check clerical earful", "lint-check clerical earful", "earful-test", "clerical-test"]);
+  const s = steps(["modules/earful/crates/earful/src/lib.rs", "modules/another/src/main.rs"]);
+  assert.deepEqual(s.slice(0, 4), ["fmt-check another earful", "lint-check another earful", "earful-test", "another-test"]);
   const positions = s.map((x) => order.indexOf(x.split(" ")[0]));
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
 });
@@ -162,8 +163,8 @@ test("the mod runs its tests and herdr-app's checks, and none of the Rust ones",
 test("a step not in just check is left out, and the plan names what asked for each step", () => {
   assert.ok(!steps(["README.md"]).includes("timing-check"));
   assert.ok(plan(["README.md"], { ...ctx, order: [...order, "timing-check"] }).steps.some((s) => s.step === "timing-check"));
-  const p = plan(["modules/clerical/src/main.rs"], ctx);
-  assert.match(describePlan(p, 1), /lint-check clerical \(modules\/clerical\/src\/main\.rs\)/);
+  const p = plan(["modules/another/src/main.rs"], ctx);
+  assert.match(describePlan(p, 1), /lint-check another \(modules\/another\/src\/main\.rs\)/);
   assert.match(describePlan(plan(["justfile"], ctx), 1), /every check but the journeys runs \(justfile changed\)/);
 });
 
@@ -173,7 +174,7 @@ test("pr-check: docs and records take the quick plan, any code the full suite", 
   // The gallery folder is a published release, which CI's gallery job checks.
   assert.equal(pr(["gallery/herdr-voice/mods/herdr-voice/main.js", "gallery/herdr-voice/preview.png"]).full, null);
   assert.deepEqual(pr(["modules/earful/supply-chain/audits.toml"]).steps.map((s) => s.step).filter((s) => !text.includes(s)), ["vet-check"]);
-  assert.equal(pr(["README.md", "modules/clerical/src/main.rs"]).full, "modules/clerical/src/main.rs is code");
+  assert.equal(pr(["README.md", "modules/another/src/main.rs"]).full, "modules/another/src/main.rs is code");
   assert.equal(pr(["scripts/ci-issue.ts"]).full, "scripts/ci-issue.ts is code");
   assert.equal(pr(["justfile"]).full, "justfile changed");
   // The checks themselves: quick-check maps them, but CI runs everything for them.
@@ -202,7 +203,7 @@ test("in this repo: every step of just check has a trigger, every trigger is a s
   for (const recipe of named) assert.ok(real.order.includes(recipe), `${recipe} is not a step of just check`);
   for (const recipe of real.order) assert.ok(named.has(recipe) || ciOnly.has(recipe), `no rule runs ${recipe}; add one to scripts/check/quick.ts, or to ciOnly`);
   assert.ok(!real.order.includes("test"), "test is expanded into its parts");
-  assert.deepEqual(rustModulesIn(repoRoot), rust);
+  assert.deepEqual(rustModulesIn(repoRoot), ["earful"]);
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8", env: cleanGitEnv() }).split("\0").filter(Boolean);
   const unknown = files.filter((f) => /no rule/.test(plan([f], real).full ?? ""));
   assert.deepEqual(unknown, [], "add a rule (or a fail-safe glob) for these files in scripts/check/quick.ts");
@@ -386,10 +387,9 @@ test("without origin/main it cannot tell what changed, which runs every check", 
 });
 
 test("fmt-check and lint-check take module names, and refuse one that is not a Rust module", () => {
-  assert.deepEqual(workspacesOf(repoRoot, []), ["modules/clerical/Cargo.toml", "modules/earful/Cargo.toml", "modules/earful/fuzz/Cargo.toml"]);
+  assert.deepEqual(workspacesOf(repoRoot, []), ["modules/earful/Cargo.toml", "modules/earful/fuzz/Cargo.toml"]);
   // A module's nested workspaces (its fuzz crate) are checked with it.
   assert.deepEqual(workspacesOf(repoRoot, ["earful"]), ["modules/earful/Cargo.toml", "modules/earful/fuzz/Cargo.toml"]);
-  assert.deepEqual(workspacesOf(repoRoot, ["clerical"]), ["modules/clerical/Cargo.toml"]);
   assert.throws(() => workspacesOf(repoRoot, ["herdr-voice"]), /herdr-voice is not a module with a Cargo\.toml/);
 });
 

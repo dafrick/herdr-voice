@@ -7,7 +7,7 @@ labels: bug
 <!-- Security problems: do not file them here. Report them privately as SECURITY.md explains. -->
 <!-- Do not attach real recordings or transcripts; use synthetic audio and text. -->
 
-**Module:** Earful / herdr-voice mod / clerical / repo tooling
+**Module:** Earful / herdr-voice mod / repo tooling
 
 **Version:** <!-- `earful version --json`, the mod version, or the commit -->
 

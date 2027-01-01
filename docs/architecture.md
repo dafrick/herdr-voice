@@ -11,7 +11,9 @@ Modules in one repo (ADR 0026), each in its own folder in `modules/`:
   process, optionally tidies the text, and delivers it to a target. It has no UI. Any app can use it.
 - **herdr-voice**: the herdr-app mod. It is the first UI on top of Earful: an inline mic, a popup, setup, history
   and analytics views.
-- **clerical**: a general checker for command-line tools, which we use on the `earful` CLI (ADR 0004).
+
+clerical, the checker we run on the `earful` CLI (ADR 0004), began here and is now
+[a repo of its own](https://github.com/dafrick/clerical); `flake.nix` pins it.
 
 Later UIs (native herdr-app, T3 Code, others) talk to the same Earful service through the same public interface.
 When Earful has a second UI, it moves to its own repo.
@@ -241,8 +243,6 @@ herdr-voice/                (the repo)
     README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md
     mod/                    main.js, mod.json, keys.json, earful.lock.json (released as folder herdr-voice/)
     tests/journeys/         user journeys as Playwright tests (ADR 0021)
-   clerical/                module: clerical, a general CLI checker, standalone crate (ADR 0004)
-    README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md
   docs/                     this file, ADRs (docs/adrs/), research, install guides
   openspec/                 specs and changes for all modules (ADR 0001)
   scripts/check/            custom checks (ADR 0002)

@@ -23,7 +23,7 @@ write such files.
 
 - `just earful-build` and `just earful-test` also work from this folder, as every module must build and test on
   its own (ADR 0003). `just earful-test` also runs the tests that need `--features test-mode`.
-- `just cli-check` runs clerical on the `earful` binary with [`clerical.toml`](clerical.toml): a new subcommand that
+- `just cli-check` runs [clerical](https://github.com/dafrick/clerical) on the `earful` binary with [`clerical.toml`](clerical.toml): a new subcommand that
   only reads, or has `--dry-run`, goes in that file.
 - Paths come from `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `HOME`. Point them at a scratch folder
   when you run Earful by hand, to keep your real Earful out of it. Tests must do the same (`tests/common/mod.rs`
