@@ -11,7 +11,8 @@
 # Builds run on Ubuntu 22.04 runners, whose glibc is 2.35, so `pack` runs the tarball on the oldest glibc we
 # support. The binaries themselves are linked for glibc 2.35 by zig inside the Nix shell (scripts/release.ts), not
 # by the runner's compiler. No cache of any kind: a release restores nothing another run could have written
-# (zizmor's cache-poisoning audit), so Nix fetches the shell from cache.nixos.org and builds start clean.
+# (zizmor's cache-poisoning audit), so Nix fetches the shell from cache.nixos.org, compiles clerical,
+# which is not there, and builds start clean.
 name: Earful release
 
 on:

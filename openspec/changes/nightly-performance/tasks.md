@@ -116,8 +116,8 @@ Each task starts only once its metrics have been recorded on two nights of each 
 - [ ] 6.5 The capture `Clock` for the worker and `FileSource` (B5). Test first: stepping the clock past the stall
   window without delivering audio gives `Lost`
 - [ ] 6.6 The download gates (B5): a "request seen" signal and a held body in `fixture_http`
-- [ ] 6.7 `svc:855` marked before `env.serve()`, `ses:761` without its upper bound, and clerical's timeout fixture
-  (B7)
+- [ ] 6.7 `svc:855` marked before `env.serve()` and `ses:761` without its upper bound (B7; clerical's timeout
+  fixture is in its own repo now)
 - [ ] 6.8 TypeScript: `scripts/dev.test.ts` and `sandbox.test.ts` (a FIFO before `exec`)
 - [ ] 6.9 Journeys, part 1: the `until` gates in `dictate.journey.ts`, `audio.until` for J1.4's 12 s tone, and the
   limit gate for J1.5

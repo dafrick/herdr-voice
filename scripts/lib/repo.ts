@@ -34,13 +34,20 @@ export function report(check: string, problems: Problem[]): boolean {
   return true;
 }
 
-/** Every folder directly in `modules/`, sorted (ADR 0003: modules are found by listing, never by a list). */
+/**
+ * Every folder directly in `modules/`, sorted (ADR 0003: modules are found by listing, never by a list). One that holds
+ * only build output is what git leaves of a removed module, and is not one.
+ */
 export function listModules(root: string): string[] {
   const dir = join(root, "modules");
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isDirectory())
     .map((e) => e.name)
+    .filter((m) => {
+      const entries = readdirSync(join(dir, m));
+      return entries.length === 0 || entries.some((e) => !ignoredDirs.has(e));
+    })
     .sort();
 }
 
